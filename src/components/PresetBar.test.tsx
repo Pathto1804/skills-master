@@ -6,7 +6,12 @@ import { PresetBar, type PresetBarProps } from "./PresetBar";
 import type { ManagedSkill, Preset } from "../lib/tauri";
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
+}));
 vi.mock("sonner", () => ({ toast: messages }));
 
 const preset: Preset = {
@@ -127,5 +132,32 @@ describe("PresetBar baseline behavior", () => {
     await act(async () => finish());
     expect(props.onComplete).toHaveBeenCalledOnce();
     expect(container.querySelector<HTMLButtonElement>("button")!.disabled).toBe(false);
+  });
+
+  it("skips shared skills held by another active preset and reports preserved skills in toast", async () => {
+    const presetA: Preset = { ...preset, id: "a", name: "Preset A" };
+    const presetB: Preset = { ...preset, id: "b", name: "Preset B" };
+    const sharedSkills: ManagedSkill[] = [
+      { ...skills[0], id: "git-commit", name: "git-commit", preset_ids: ["a"] },
+      { ...skills[1], id: "tdd", name: "tdd", preset_ids: ["a", "b"] },
+      { ...skills[0], id: "ui", name: "ui", preset_ids: ["b"] },
+    ];
+    props.presets = [presetA, presetB];
+    props.managedSkills = sharedSkills;
+    props.agentKeys = ["codex"];
+    props.existsInWorkspace = () => true;
+    await render();
+
+    const btnA = container.querySelector<HTMLButtonElement>('[title="Preset A"]');
+    expect(btnA).not.toBeNull();
+    await act(async () => btnA!.click());
+
+    expect(props.onRemoveSkill).toHaveBeenCalledTimes(1);
+    expect(props.onRemoveSkill).toHaveBeenCalledWith(sharedSkills[0], "codex");
+    expect(messages.success).toHaveBeenCalledWith(
+      expect.stringContaining("presetActions.removedWithProtectedToast")
+    );
+    expect(messages.success).toHaveBeenCalledWith(expect.stringContaining("tdd"));
+    expect(messages.success).toHaveBeenCalledWith(expect.stringContaining("Preset B"));
   });
 });

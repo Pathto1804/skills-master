@@ -12,6 +12,7 @@ interface AppState {
   tools: ToolInfo[];
   managedSkills: ManagedSkill[];
   projects: Project[];
+  agentDiskCounts: Record<string, number>;
   loading: boolean;
   appError: string | null;
   helpOpen: boolean;
@@ -25,6 +26,8 @@ interface AppState {
   refreshTools: () => Promise<void>;
   refreshManagedSkills: () => Promise<void>;
   refreshProjects: () => Promise<void>;
+  refreshAgentDiskCounts: (toolsSnapshot?: ToolInfo[]) => Promise<void>;
+  reorderTools: (order: string[]) => Promise<void>;
   clearAppError: () => void;
   openHelp: () => void;
   closeHelp: () => void;
@@ -41,6 +44,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [agentDiskCounts, setAgentDiskCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [appError, setAppError] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -49,6 +53,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoCheckInFlightRef = useRef(false);
   const appUpdateCheckedRef = useRef(false);
   const lastUpdateNotificationRef = useRef<string | null>(null);
+  const diskCountsRequestRef = useRef(0);
+  const toolsRef = useRef<ToolInfo[]>([]);
+  toolsRef.current = tools;
 
   const setTranslatedError = useCallback((key: string) => {
     setAppError(i18n.t("common.loadFailed", { item: i18n.t(key) }));
@@ -98,11 +105,59 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshProjects();
   }, [setTranslatedError, refreshProjects]);
 
+  const refreshAgentDiskCounts = useCallback(async (toolsSnapshot?: ToolInfo[]) => {
+    const activeTools = (toolsSnapshot ?? toolsRef.current).filter(
+      (tool) => tool.installed && tool.enabled
+    );
+    const requestId = ++diskCountsRequestRef.current;
+    if (activeTools.length === 0) {
+      setAgentDiskCounts({});
+      return;
+    }
+    const entries = await Promise.all(
+      activeTools.map(async (tool) => {
+        try {
+          const skills = await api.getGlobalLocalSkills(tool.key);
+          return [tool.key, skills.length] as const;
+        } catch {
+          return [tool.key, null] as const;
+        }
+      })
+    );
+    if (diskCountsRequestRef.current !== requestId) return;
+    const next: Record<string, number> = {};
+    for (const [key, count] of entries) {
+      if (count !== null) next[key] = count;
+    }
+    setAgentDiskCounts(next);
+  }, []);
+
+  const reorderTools = useCallback(
+    async (order: string[]) => {
+      const indexMap = new Map(order.map((key, index) => [key, index]));
+      setTools((prev) =>
+        [...prev].sort((a, b) => {
+          const ia = indexMap.get(a.key) ?? Number.MAX_SAFE_INTEGER;
+          const ib = indexMap.get(b.key) ?? Number.MAX_SAFE_INTEGER;
+          return ia - ib;
+        })
+      );
+      await api.setToolOrder(order);
+      await refreshTools();
+    },
+    [refreshTools]
+  );
+
   const refreshAppData = useCallback(async () => {
     setLoading(true);
     await Promise.all([refreshPresets(), refreshTools(), refreshManagedSkills(), refreshProjects()]);
     setLoading(false);
   }, [refreshManagedSkills, refreshProjects, refreshPresets, refreshTools]);
+
+  useEffect(() => {
+    if (loading) return;
+    void refreshAgentDiskCounts(tools);
+  }, [loading, tools, managedSkills, refreshAgentDiskCounts]);
 
   useEffect(() => {
     async function init() {
@@ -360,6 +415,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         tools,
         managedSkills,
         projects,
+        agentDiskCounts,
         loading,
         appError,
         helpOpen,
@@ -371,6 +427,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshTools,
         refreshManagedSkills,
         refreshProjects,
+        refreshAgentDiskCounts,
+        reorderTools,
         clearAppError: () => setAppError(null),
         openHelp: () => setHelpOpen(true),
         closeHelp: () => setHelpOpen(false),

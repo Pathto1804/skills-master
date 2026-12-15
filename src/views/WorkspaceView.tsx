@@ -224,10 +224,12 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
     managedSkills,
     presets,
     projects = [],
+    agentDiskCounts = {},
     refreshManagedSkills,
     refreshTools,
     refreshPresets,
     refreshProjects,
+    refreshAgentDiskCounts,
   } = useApp();
 
   const [viewMode, setViewMode] = useSkillViewMode();
@@ -285,14 +287,6 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
     return map;
   }, [installedTools, managedSkills]);
 
-  // Overview cards should reflect each agent's ACTUAL on-disk skill count —
-  // including skills installed outside Skills Manager — to match the per-agent
-  // detail badge. The managed-only count above reads 0 for an agent whose
-  // skills all live on disk but were never imported (#287). We fill this from a
-  // per-agent scan and fall back to the managed count until it resolves.
-  const [localCountByAgent, setLocalCountByAgent] = useState<Record<string, number>>({});
-  const overviewCountsRef = useRef(0);
-
   const currentTool = useMemo(
     () => (agentKey ? installedTools.find((t) => t.key === agentKey) ?? null : null),
     [agentKey, installedTools]
@@ -345,46 +339,6 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       loadedAgentKeyRef.current = null;
     };
   }, [currentToolKey, loadLocalSkills]);
-
-  // Load real on-disk skill counts for every installed agent while the overview
-  // is shown (#287). Scoped to the overview (currentToolKey === null); the
-  // detail view derives its own count from `localSkills`.
-  useEffect(() => {
-    if (currentToolKey) return;
-    if (installedTools.length === 0) {
-      setLocalCountByAgent({});
-      return;
-    }
-    const requestId = ++overviewCountsRef.current;
-    void (async () => {
-      const entries = await Promise.all(
-        installedTools.map(async (tool) => {
-          try {
-            const skills = await api.getGlobalLocalSkills(tool.key);
-            return [tool.key, skills.length] as const;
-          } catch {
-            // Keep the managed-count fallback for an agent that fails to scan.
-            return [tool.key, null] as const;
-          }
-        })
-      );
-      if (overviewCountsRef.current !== requestId) return;
-      // Rebuild the map from this scan's results (don't merge into the previous
-      // map): agents whose scan failed are omitted so they fall back to the
-      // managed count rather than showing a stale value, and counts for agents
-      // no longer installed are dropped.
-      const next: Record<string, number> = {};
-      for (const [key, count] of entries) {
-        if (count !== null) next[key] = count;
-      }
-      setLocalCountByAgent(next);
-    })();
-    // Depend on the managedSkills array reference (not just its length): a
-    // target-only enable/disable or an externally added unmanaged skill changes
-    // on-disk presence without changing the managed count, but still produces a
-    // fresh array via refreshManagedSkills (the file watcher triggers it), so
-    // the overview counts re-scan and stay accurate (#287).
-  }, [currentToolKey, installedTools, managedSkills]);
 
   useEffect(() => {
     localDetailRequestRef.current += 1;
@@ -669,7 +623,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       try {
         await api.deleteGlobalLocalSkill(currentTool.key, skill.relative_path);
         toast.success(t("globalWorkspace.localSkills.deletedLocalToast", { name: skill.name, agent: currentTool.display_name }));
-        await loadLocalSkills();
+        await Promise.all([loadLocalSkills(), refreshAgentDiskCounts?.()]);
       } catch (error: unknown) {
         toast.error(getErrorMessage(error, t("common.error")));
       } finally {
@@ -677,7 +631,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         setDeleteLocalConfirmSkill(null);
       }
     },
-    [currentTool, loadLocalSkills, t]
+    [currentTool, loadLocalSkills, refreshAgentDiskCounts, t]
   );
 
   const handlePullLocalSkill = useCallback(
@@ -688,7 +642,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       try {
         await api.updateGlobalLocalSkillFromCenter(currentTool.key, skill.relative_path);
         toast.success(t("globalWorkspace.localSkills.pulledToast", { name: skill.name, agent: currentTool.display_name }));
-        await loadLocalSkills();
+        await Promise.all([loadLocalSkills(), refreshAgentDiskCounts?.()]);
       } catch (error: unknown) {
         toast.error(getErrorMessage(error, t("common.error")));
       } finally {
@@ -696,7 +650,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         setPullConfirmSkill(null);
       }
     },
-    [currentTool, loadLocalSkills, t]
+    [currentTool, loadLocalSkills, refreshAgentDiskCounts, t]
   );
 
   const openLocalDetail = useCallback(
@@ -914,7 +868,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {installedTools.map((tool) => {
-            const count = localCountByAgent[tool.key] ?? skillCountByAgent[tool.key] ?? 0;
+            const count = agentDiskCounts[tool.key] ?? skillCountByAgent[tool.key] ?? 0;
             return (
               <button
                 key={tool.key}

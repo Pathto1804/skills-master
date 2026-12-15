@@ -30,6 +30,7 @@ import * as api from "../lib/tauri";
 import type { SyncHealth, ToolCategory, ToolInfo } from "../lib/tauri";
 import { getPresetIconOption } from "../lib/presetIcons";
 import { IS_MACOS } from "../lib/platform";
+import { getErrorMessage } from "../lib/error";
 
 function getSyncHealthIndicator(health: SyncHealth, skillCount: number): { color: string; title: string } | null {
   if (skillCount === 0) return null;
@@ -49,7 +50,19 @@ export function Sidebar() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
-  const { presets, closeSkillDetail, refreshPresets, refreshManagedSkills, projects, refreshProjects, tools, managedSkills, appUpdate } = useApp();
+  const {
+    presets,
+    closeSkillDetail,
+    refreshPresets,
+    refreshManagedSkills,
+    projects,
+    refreshProjects,
+    tools,
+    managedSkills,
+    agentDiskCounts = {},
+    reorderTools,
+    appUpdate,
+  } = useApp();
   const [showCreate, setShowCreate] = useState(false);
   const [showAddProject, setShowAddProject] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; icon?: string | null; description?: string | null } | null>(null);
@@ -66,8 +79,6 @@ export function Sidebar() {
   );
   const [orderedPresets, setOrderedPresets] = useState(presets);
   const [orderedProjects, setOrderedProjects] = useState(projects);
-  const [orderedCodingTools, setOrderedCodingTools] = useState(installedCodingTools);
-  const [orderedLobsterTools, setOrderedLobsterTools] = useState(installedLobsterTools);
   const presetReorderQueueRef = useRef<Promise<void>>(Promise.resolve());
   const projectReorderQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [presetsOpen, setPresetsOpen] = useState(true);
@@ -87,30 +98,6 @@ export function Sidebar() {
 
   useEffect(() => { setOrderedPresets(presets); }, [presets]);
   useEffect(() => { setOrderedProjects(projects); }, [projects]);
-  useEffect(() => {
-    const stored = localStorage.getItem("skills-master:tool-order");
-    const storedOrder: string[] = stored ? JSON.parse(stored) : [];
-    const sorted = [
-      ...storedOrder.flatMap((key) => {
-        const t = installedCodingTools.find((t) => t.key === key);
-        return t ? [t] : [];
-      }),
-      ...installedCodingTools.filter((t) => !storedOrder.includes(t.key)),
-    ];
-    setOrderedCodingTools(sorted);
-  }, [installedCodingTools]);
-  useEffect(() => {
-    const stored = localStorage.getItem("skills-master:lobster-tool-order");
-    const storedOrder: string[] = stored ? JSON.parse(stored) : [];
-    const sorted = [
-      ...storedOrder.flatMap((key) => {
-        const t = installedLobsterTools.find((t) => t.key === key);
-        return t ? [t] : [];
-      }),
-      ...installedLobsterTools.filter((t) => !storedOrder.includes(t.key)),
-    ];
-    setOrderedLobsterTools(sorted);
-  }, [installedLobsterTools]);
 
   const handleDragEnd = (result: DropResult) => {
     if (!result.destination || result.destination.index === result.source.index) return;
@@ -152,17 +139,19 @@ export function Sidebar() {
 
   const handleToolDragEnd = (category: ToolCategory) => (result: DropResult) => {
     if (!result.destination || result.destination.index === result.source.index) return;
-    const current = category === "lobster" ? orderedLobsterTools : orderedCodingTools;
-    const reordered = [...current];
-    const [moved] = reordered.splice(result.source.index, 1);
-    reordered.splice(result.destination.index, 0, moved);
-    if (category === "lobster") {
-      setOrderedLobsterTools(reordered);
-      localStorage.setItem("skills-master:lobster-tool-order", JSON.stringify(reordered.map((t) => t.key)));
-    } else {
-      setOrderedCodingTools(reordered);
-      localStorage.setItem("skills-master:tool-order", JSON.stringify(reordered.map((t) => t.key)));
-    }
+    const current = category === "lobster" ? installedLobsterTools : installedCodingTools;
+    const reorderedKeys = current.map((tool) => tool.key);
+    const [moved] = reorderedKeys.splice(result.source.index, 1);
+    reorderedKeys.splice(result.destination.index, 0, moved);
+
+    const groupKeySet = new Set(current.map((tool) => tool.key));
+    let cursor = 0;
+    const newFullOrder = tools.map((tool) =>
+      groupKeySet.has(tool.key) ? reorderedKeys[cursor++] : tool.key
+    );
+    void reorderTools?.(newFullOrder).catch((error) => {
+      toast.error(getErrorMessage(error, t("common.error")));
+    });
   };
 
   const NAV_ITEMS = [
@@ -306,7 +295,7 @@ export function Sidebar() {
                       {...droppableProvided.droppableProps}
                     >
                       {group.tools.map((tool, index) => {
-                        const skillCount = globalSkillsByAgent[tool.key] ?? 0;
+                        const skillCount = agentDiskCounts[tool.key] ?? globalSkillsByAgent[tool.key] ?? 0;
                         const isActive = location.pathname === `${group.basePath}/${tool.key}`;
                         return (
                           <Draggable key={tool.key} draggableId={tool.key} index={index}>
@@ -549,7 +538,7 @@ export function Sidebar() {
             emptyLabel: t("globalWorkspace.noAgents"),
             basePath: "/global-workspace",
             droppableId: "global-workspace-tools",
-            tools: orderedCodingTools,
+            tools: installedCodingTools,
             isOpen: globalWorkspaceOpen,
             onToggle: () => setGlobalWorkspaceOpen((v) => !v),
             // Always show the Global Workspace section (even when empty) so users
@@ -569,7 +558,7 @@ export function Sidebar() {
                 emptyLabel: t("lobsterWorkspace.noAgents"),
                 basePath: "/lobster-workspace",
                 droppableId: "lobster-workspace-tools",
-                tools: orderedLobsterTools,
+                tools: installedLobsterTools,
                 isOpen: lobsterWorkspaceOpen,
                 onToggle: () => setLobsterWorkspaceOpen((v) => !v),
                 hideWhenEmpty: true,

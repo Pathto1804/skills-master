@@ -39,6 +39,7 @@ import { SegmentedTabs } from "../components/SegmentedTabs";
 import { DetailEmptyPaper, DetailPaper } from "../components/DetailPaper";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { ProjectAgentDots } from "../components/ProjectAgentDots";
+import { AgentIcon } from "../components/AgentIcon";
 import { PresetBar } from "../components/PresetBar";
 import { SkillMarkdown } from "../components/SkillMarkdown";
 import { DocumentDiffViewer } from "../components/DocumentDiffViewer";
@@ -411,6 +412,11 @@ export function ProjectDetail() {
     [id],
   );
 
+  const enabledExportTargets = useMemo(
+    () => exportTargets.filter((target) => target.installed && target.enabled),
+    [exportTargets]
+  );
+
   const initialSheetAgents = useMemo(() => {
     const availableKeys = new Set(enabledInstalledAgentKeys(exportTargets));
     if (lastUsedExportAgents && lastUsedExportAgents.length > 0) {
@@ -420,15 +426,31 @@ export function ProjectDetail() {
     return selectedExportAgents.filter((k) => availableKeys.has(k));
   }, [exportTargets, lastUsedExportAgents, selectedExportAgents]);
 
+  const handleToggleTargetAgent = useCallback(
+    (agentKey: string) => {
+      const current = new Set(initialSheetAgents);
+      if (current.has(agentKey)) {
+        if (current.size <= 1) return;
+        current.delete(agentKey);
+      } else {
+        current.add(agentKey);
+      }
+      const ordered = enabledExportTargets
+        .map((target) => target.key)
+        .filter((key) => current.has(key));
+      handlePersistLastUsedAgents(ordered);
+    },
+    [enabledExportTargets, handlePersistLastUsedAgents, initialSheetAgents]
+  );
+
   const presetBarAgentKeys = useMemo(() => {
     // The real targets load asynchronously; until they arrive `exportTargets`
     // stands in with a claude_code-only singleton. Applying a preset off that
     // stand-in would deploy to Claude Code alone — the exact failure #400
     // reported — so keep the bar out of the DOM until the targets are real.
     if (projectAgentTargets.length === 0) return [];
-    const availableKeys = new Set(enabledInstalledAgentKeys(exportTargets));
-    return selectedExportAgents.filter((key) => availableKeys.has(key));
-  }, [exportTargets, projectAgentTargets, selectedExportAgents]);
+    return initialSheetAgents;
+  }, [initialSheetAgents, projectAgentTargets]);
 
   const enabledCount = groupedSkills.filter((s) => s.enabledCount > 0).length;
   const allTags = useMemo(() => {
@@ -1144,17 +1166,53 @@ export function ProjectDetail() {
 
         {/* Preset bar */}
         {presets.length > 0 && presetBarAgentKeys.length > 0 && (
-          <PresetBar
-            presets={presets}
-            managedSkills={managedSkills}
-            agentKeys={presetBarAgentKeys}
-            statusMode="logical-skill"
-            existsInWorkspace={presetSkillExistsInProject}
-            onAddSkill={handleAddPresetSkillToProject}
-            onRemoveSkill={handleRemovePresetSkillFromProject}
-            onComplete={handlePresetActionComplete}
-            confirmRemove={confirmPresetRemoval}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {enabledExportTargets.length > 0 && (
+              <div
+                className="flex flex-wrap items-center gap-1"
+                aria-label={t("project.targetAgentsLabel")}
+              >
+                <span className="text-[12px] text-muted">{t("project.targetAgentsLabel")}</span>
+                {enabledExportTargets.map((target) => {
+                  const active = initialSheetAgents.includes(target.key);
+                  return (
+                    <button
+                      key={target.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleToggleTargetAgent(target.key)}
+                      title={target.display_name}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                        active
+                          ? "border-accent-border bg-accent-bg/50 text-secondary"
+                          : "border-border-subtle text-muted hover:border-border hover:text-secondary"
+                      )}
+                    >
+                      <AgentIcon
+                        agentKey={target.key}
+                        displayName={target.display_name}
+                        className="h-3.5 w-3.5 rounded-md"
+                      />
+                      <span className="max-w-[96px] truncate">{target.display_name}</span>
+                    </button>
+                  );
+                })}
+                <span className="mx-0.5 h-3 w-px bg-border-subtle" />
+              </div>
+            )}
+            <PresetBar
+              presets={presets}
+              managedSkills={managedSkills}
+              agentKeys={presetBarAgentKeys}
+              statusMode="logical-skill"
+              existsInWorkspace={presetSkillExistsInProject}
+              onAddSkill={handleAddPresetSkillToProject}
+              onRemoveSkill={handleRemovePresetSkillFromProject}
+              onComplete={handlePresetActionComplete}
+              confirmRemove={confirmPresetRemoval}
+            />
+          </div>
         )}
       </div>
 

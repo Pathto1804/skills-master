@@ -235,9 +235,6 @@
   },
   "mySkills": {
     "title": "技能庫",
-    "applyToDefault": "套用 Preset",
-    "applied": "已套用",
-    "notAppliedYet": "尚未套用",
     "appliedToast": "已套用",
     "applyMissingDefault": "沒有可用的 Agent — 套用至少需要一個目標位置。",
     "defaultLocationMissing": "預設目標位置缺失",
@@ -554,7 +551,7 @@
       "noResults": "沒有發現可匯入的本機 Skills",
       "noResultsHint": "當前目錄可能已經全部納入管理，或者相關 Agent 目錄中還沒有 Skills。",
       "locations": "{{count}} 個來源位置",
-      "listHint": "偵測到現有本機 Skills，可直接匯入到中央倉庫並加入當前 Preset。",
+      "listHint": "偵測到現有本機 Skills，可直接匯入到中央倉庫。",
       "listImportedHint": "掃描結果都已納入中央倉庫，無需重複匯入。",
       "stats": {
         "detected": "已發現",

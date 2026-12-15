@@ -179,4 +179,79 @@ describe("PresetDeployDialog", () => {
       tool: "claude_code",
     });
   });
+
+  it("skips shared skills protected by another active preset during undeploy", async () => {
+    const presetB: Preset = { ...preset, id: "p2", name: "Core" };
+    const sharedSkills: ManagedSkill[] = [
+      {
+        ...skills[0],
+        id: "unique",
+        name: "unique",
+        preset_ids: ["p1"],
+        targets: [
+          {
+            id: "tu",
+            skill_id: "unique",
+            tool: "claude_code",
+            target_path: "/tmp/claude/unique",
+            mode: "symlink",
+            status: "ok",
+            synced_at: 1,
+          },
+        ],
+      },
+      {
+        ...skills[0],
+        id: "shared",
+        name: "shared",
+        preset_ids: ["p1", "p2"],
+        targets: [
+          {
+            id: "ts",
+            skill_id: "shared",
+            tool: "claude_code",
+            target_path: "/tmp/claude/shared",
+            mode: "symlink",
+            status: "ok",
+            synced_at: 1,
+          },
+        ],
+      },
+    ];
+    const p2Only: ManagedSkill = {
+      ...sharedSkills[1],
+      id: "core-only",
+      name: "core-only",
+      preset_ids: ["p2"],
+    };
+
+    const onComplete = vi.fn(async () => {});
+    const node = mount(
+      <PresetDeployDialog
+        open={true}
+        preset={preset}
+        skills={sharedSkills}
+        tools={tools}
+        allManagedSkills={[...sharedSkills, p2Only]}
+        allPresets={[preset, presetB]}
+        onClose={vi.fn()}
+        onComplete={onComplete}
+      />
+    );
+
+    const undeployBtn = Array.from(node.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("presetDetail.deployDialog.undeploy")
+    )!;
+    // Only 1 unprotected pair (`unique` on `claude_code`), not 2
+    expect(undeployBtn.textContent).toContain('"count":1');
+
+    await act(async () => {
+      undeployBtn.click();
+    });
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith("unsync_skill_from_tool", {
+      skillId: "unique",
+      tool: "claude_code",
+    });
+  });
 });
