@@ -387,9 +387,7 @@
     },
     "gitConfigEntry": "同步設定",
     "filters": {
-      "all": "全部",
-      "enabled": "當前 Preset 已啟用",
-      "available": "當前 Preset 未啟用"
+      "all": "全部"
     },
     "sourceType": "來源類型",
     "sourceFilter": {

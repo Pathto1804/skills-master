@@ -2,29 +2,108 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, cleanup } from "../test-utils/mount";
-import type { ManagedSkill } from "../lib/tauri";
+import type { ManagedSkill, Preset } from "../lib/tauri";
 import { MySkills } from "./MySkills";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openDetail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openDetail: vi.fn(), navigate: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("../components/SkillDetailPanel", () => ({ SkillDetailPanel: () => null }));
-vi.mock("../context/AppContext", () => ({ useApp: () => app }));
+vi.mock("../context/AppContext", () => ({ useApp: () => app, useOptionalApp: () => null }));
 
-const skills: ManagedSkill[] = ["alpha", "beta"].map((id) => ({
-  id, name: id, description: id, source_type: "git", source_ref: "https://example.com/skills",
-  source_ref_resolved: null, source_subpath: null, source_branch: null,
-  source_revision: null, remote_revision: null, update_status: "update_available",
-  last_checked_at: null, last_check_error: null, central_path: `/fixture/${id}`,
-  enabled: true, created_at: 0, updated_at: 0, status: "ok", targets: [],
-  preset_ids: ["preset"], tags: [],
-}));
+const presets: Preset[] = [
+  { id: "p1", name: "Web", description: null, icon: null, sort_order: 0, skill_count: 1, created_at: 0, updated_at: 0 },
+  { id: "p2", name: "Core", description: null, icon: null, sort_order: 1, skill_count: 1, created_at: 0, updated_at: 0 },
+  { id: "p3", name: "Docs", description: null, icon: null, sort_order: 2, skill_count: 1, created_at: 0, updated_at: 0 },
+];
+
+const skills: ManagedSkill[] = [
+  {
+    id: "beta",
+    name: "beta",
+    description: "beta desc",
+    source_type: "git",
+    source_ref: "https://example.com/skills",
+    source_ref_resolved: null,
+    source_subpath: null,
+    source_branch: null,
+    source_revision: null,
+    remote_revision: null,
+    update_status: "update_available",
+    last_checked_at: null,
+    last_check_error: null,
+    central_path: "/fixture/beta",
+    enabled: true,
+    created_at: 0,
+    updated_at: 200,
+    status: "ok",
+    targets: [
+      {
+        id: "t1",
+        skill_id: "beta",
+        tool: "claude_code",
+        target_path: "/tmp/beta",
+        mode: "symlink",
+        status: "ok",
+        synced_at: 1,
+      },
+    ],
+    preset_ids: ["p1", "p2", "p3"],
+    tags: [],
+  },
+  {
+    id: "alpha",
+    name: "alpha",
+    description: "alpha desc",
+    source_type: "git",
+    source_ref: "https://example.com/skills",
+    source_ref_resolved: null,
+    source_subpath: null,
+    source_branch: null,
+    source_revision: null,
+    remote_revision: null,
+    update_status: "up_to_date",
+    last_checked_at: null,
+    last_check_error: null,
+    central_path: "/fixture/alpha",
+    enabled: true,
+    created_at: 0,
+    updated_at: 100,
+    status: "ok",
+    targets: [],
+    preset_ids: [],
+    tags: [],
+  },
+];
+
 const app = {
-  viewedPreset: { id: "preset", name: "Test" }, activePreset: { id: "preset" },
-  managedSkills: skills, tools: [], projects: [], detailSkillId: null,
-  openSkillDetailById: mocks.openDetail, closeSkillDetail: vi.fn(),
-  refreshPresets: vi.fn(), refreshManagedSkills: vi.fn(), refreshTools: vi.fn(), refreshProjects: vi.fn(),
+  presets,
+  managedSkills: skills,
+  tools: [
+    {
+      key: "claude_code",
+      display_name: "Claude Code",
+      installed: true,
+      skills_dir: "/tmp/claude",
+      enabled: true,
+      is_custom: false,
+      has_path_override: false,
+      project_relative_skills_dir: null,
+      has_project_path_override: false,
+      category: "coding" as const,
+      icon: null,
+    },
+  ],
+  projects: [],
+  loading: false,
+  detailSkillId: null,
+  openSkillDetailById: mocks.openDetail,
+  closeSkillDetail: vi.fn(),
+  refreshPresets: vi.fn(),
+  refreshManagedSkills: vi.fn(),
+  refreshTools: vi.fn(),
+  refreshProjects: vi.fn(),
 };
 
 beforeEach(() => {
@@ -34,7 +113,11 @@ beforeEach(() => {
     return [];
   });
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 
 async function render(mode: "grid" | "list") {
   localStorage.setItem("skills-master.skillViewMode", mode);
@@ -43,32 +126,23 @@ async function render(mode: "grid" | "list") {
   return node;
 }
 
-function click(element: HTMLElement) { act(() => element.click()); }
-async function key(element: HTMLElement, code: string) {
-  await act(async () => {
-    element.dispatchEvent(new KeyboardEvent("keydown", { key: code === "Space" ? " " : code, code, bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  });
+function click(element: HTMLElement) {
+  act(() => element.click());
 }
 
-describe.each(["grid", "list"] as const)("MySkills %s accessibility", (mode) => {
-  it("keeps update and more buttons outside the sortable button role", async () => {
+function renderedSkillHeadings(node: HTMLElement) {
+  return Array.from(node.querySelectorAll("h3")).map((h) => h.textContent);
+}
+
+describe.each(["grid", "list"] as const)("MySkills %s Central Library", (mode) => {
+  it("shows all skills sorted A-Z without preset switches or drag handles, and renders preset badges + overflow", async () => {
     const node = await render(mode);
-    const handles = node.querySelectorAll<HTMLElement>('[title="mySkills.dragToReorder"]');
-    expect(handles).toHaveLength(2);
-    for (const handle of handles) {
-      expect(handle.getAttribute("role")).toBe("button");
-      expect(handle.tabIndex).toBe(0);
-      expect(handle.getAttribute("aria-describedby")).toBeTruthy();
-    }
-    const more = node.querySelector<HTMLElement>('[aria-label="mySkills.moreActions"]')!;
-    const card = more.closest(".app-panel")!;
-    expect(card.querySelectorAll("button").length).toBeGreaterThanOrEqual(3);
-    for (const button of card.querySelectorAll("button")) {
-      expect(button.parentElement?.closest('[role="button"]')).toBeNull();
-    }
-    click(handles[0]);
-    expect(mocks.openDetail).not.toHaveBeenCalled();
+    expect(renderedSkillHeadings(node)).toEqual(["alpha", "beta"]);
+    expect(node.querySelector('[role="switch"]')).toBeNull();
+    expect(node.querySelector('[title="mySkills.dragToReorder"]')).toBeNull();
+    expect(node.textContent).toContain("Web");
+    expect(node.textContent).toContain("Core");
+    expect(node.textContent).toContain("+1");
   });
 
   it("does not send writes or remove a skill when deletion is declined", async () => {
@@ -84,23 +158,63 @@ describe.each(["grid", "list"] as const)("MySkills %s accessibility", (mode) => 
     expect(node.querySelectorAll('[aria-label="mySkills.moreActions"]')).toHaveLength(2);
     expect(mocks.openDetail).not.toHaveBeenCalled();
   });
+});
 
-  it("sorts with Space, ArrowDown, Space from the focused handle", async () => {
-    const node = await render(mode);
-    const handles = node.querySelectorAll<HTMLElement>('[title="mySkills.dragToReorder"]');
-    const wrappers = Array.from(handles, (h) => h.closest(".app-panel")!.parentElement!);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const index = wrappers.indexOf(this);
-      return { x: 0, y: Math.max(index, 0) * 100, top: Math.max(index, 0) * 100,
-        left: 0, right: 200, bottom: (Math.max(index, 0) + 1) * 100, width: 200, height: 100,
-        toJSON: () => ({}) };
+describe("MySkills filtering and sorting", () => {
+  it("filters by real deployment status and PresetPicker (including Unassigned)", async () => {
+    const node = await render("grid");
+
+    const deployedBtn = Array.from(node.querySelectorAll("button")).find(
+      (b) => b.textContent === "mySkills.filters.deployed"
+    )!;
+    click(deployedBtn);
+    expect(renderedSkillHeadings(node)).toEqual(["beta"]);
+
+    const undeployedBtn = Array.from(node.querySelectorAll("button")).find(
+      (b) => b.textContent === "mySkills.filters.undeployed"
+    )!;
+    click(undeployedBtn);
+    expect(renderedSkillHeadings(node)).toEqual(["alpha"]);
+
+    const allBtn = Array.from(node.querySelectorAll("button")).find(
+      (b) => b.textContent === "mySkills.filters.all"
+    )!;
+    click(allBtn);
+    expect(renderedSkillHeadings(node)).toEqual(["alpha", "beta"]);
+
+    const presetTrigger = Array.from(node.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("addFromLibrary.presetPicker.label")
+    )!;
+    click(presetTrigger);
+    const unassignedBtn = Array.from(node.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("addFromLibrary.presetPicker.unassigned")
+    )!;
+    click(unassignedBtn);
+    expect(renderedSkillHeadings(node)).toEqual(["alpha"]);
+  });
+
+  it("supports explicit sorting by Name, Recently Updated, and Deployed First", async () => {
+    const node = await render("grid");
+    const select = node.querySelector<HTMLSelectElement>('select[aria-label="mySkills.sort.label"]')!;
+
+    expect(renderedSkillHeadings(node)).toEqual(["alpha", "beta"]);
+
+    act(() => {
+      select.value = "updated";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    handles[0].focus();
-    await key(handles[0], "Space");
-    expect(handles[0].getAttribute("aria-pressed")).toBe("true");
-    await key(handles[0], "ArrowDown");
-    await key(handles[0], "Space");
-    expect(mocks.invoke).toHaveBeenCalledWith("reorder_preset_skills", { presetId: "preset", skillIds: ["beta", "alpha"] });
-    expect(mocks.openDetail).not.toHaveBeenCalled();
+    expect(renderedSkillHeadings(node)).toEqual(["beta", "alpha"]);
+
+    act(() => {
+      select.value = "name";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(renderedSkillHeadings(node)).toEqual(["alpha", "beta"]);
+
+    act(() => {
+      select.value = "deployed";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(renderedSkillHeadings(node)).toEqual(["beta", "alpha"]);
   });
 });

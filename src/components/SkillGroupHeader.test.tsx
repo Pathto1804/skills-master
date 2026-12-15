@@ -2,7 +2,7 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount, cleanup } from "../test-utils/mount";
-import type { ManagedSkill, Preset } from "../lib/tauri";
+import type { ManagedSkill } from "../lib/tauri";
 import type { SkillGroup } from "../lib/skillGroups";
 import { SkillGroupHeader } from "./SkillGroupHeader";
 
@@ -13,7 +13,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-const skill = (id: string, preset_ids: string[] = []): ManagedSkill => ({
+const skill = (id: string): ManagedSkill => ({
   id,
   name: id,
   description: null,
@@ -33,91 +33,15 @@ const skill = (id: string, preset_ids: string[] = []): ManagedSkill => ({
   updated_at: 0,
   status: "ok",
   targets: [],
-  preset_ids,
+  preset_ids: [],
   tags: [],
 });
-
-const preset: Preset = {
-  id: "p1",
-  name: "Web",
-  description: null,
-  icon: null,
-  sort_order: 0,
-  skill_count: 1,
-  created_at: 0,
-  updated_at: 0,
-};
 
 afterEach(() => {
   cleanup();
 });
 
 describe("SkillGroupHeader", () => {
-  it("fills missing skills first on partial preset switch click, then removes all when full", () => {
-    const onToggleGroupPreset = vi.fn();
-    const partialGroup: SkillGroup = {
-      key: "repo:acme/pack",
-      kind: "source",
-      label: "acme/pack",
-      count: 3,
-      skills: [skill("s1", ["p1"]), skill("s2", []), skill("s3", [])],
-    };
-
-    const node = mount(
-      <SkillGroupHeader
-        group={partialGroup}
-        label="acme/pack"
-        expanded={true}
-        collapsible={true}
-        onToggleExpand={vi.fn()}
-        isMultiSelect={false}
-        selectedIds={new Set()}
-        onToggleGroupSelect={vi.fn()}
-        viewedPreset={preset}
-        onToggleGroupPreset={onToggleGroupPreset}
-        onSyncGroupToAgents={vi.fn()}
-        onEditGroupTags={vi.fn()}
-        onSaveGroupAsPreset={vi.fn()}
-      />
-    );
-
-    const presetSwitch = node.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(presetSwitch.getAttribute("aria-checked")).toBe("mixed");
-    expect(presetSwitch.textContent).toBe("1/3");
-
-    act(() => presetSwitch.click());
-    expect(onToggleGroupPreset).toHaveBeenCalledWith(["s2", "s3"], true);
-
-    onToggleGroupPreset.mockClear();
-    const fullGroup: SkillGroup = {
-      ...partialGroup,
-      skills: [skill("s1", ["p1"]), skill("s2", ["p1"]), skill("s3", ["p1"])],
-    };
-    mount(
-      <SkillGroupHeader
-        group={fullGroup}
-        label="acme/pack"
-        expanded={true}
-        collapsible={true}
-        onToggleExpand={vi.fn()}
-        isMultiSelect={false}
-        selectedIds={new Set()}
-        onToggleGroupSelect={vi.fn()}
-        viewedPreset={preset}
-        onToggleGroupPreset={onToggleGroupPreset}
-        onSyncGroupToAgents={vi.fn()}
-        onEditGroupTags={vi.fn()}
-        onSaveGroupAsPreset={vi.fn()}
-      />
-    );
-    const fullSwitch = node.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(fullSwitch.getAttribute("aria-checked")).toBe("true");
-    expect(fullSwitch.textContent).toBe("3/3");
-
-    act(() => fullSwitch.click());
-    expect(onToggleGroupPreset).toHaveBeenCalledWith(["s1", "s2", "s3"], false);
-  });
-
   it("scopes menu actions strictly to the visible group subset and deduplicates multi-select counts", () => {
     const onSync = vi.fn();
     const onTags = vi.fn();
@@ -141,13 +65,13 @@ describe("SkillGroupHeader", () => {
         isMultiSelect={false}
         selectedIds={new Set()}
         onToggleGroupSelect={onToggleGroupSelect}
-        viewedPreset={null}
-        onToggleGroupPreset={vi.fn()}
         onSyncGroupToAgents={onSync}
         onEditGroupTags={onTags}
         onSaveGroupAsPreset={onSavePreset}
       />
     );
+
+    expect(node.querySelector('[role="switch"]')).toBeNull();
 
     const menuBtn = node.querySelector<HTMLButtonElement>('[aria-label*="actions"]')!;
     act(() => menuBtn.click());
@@ -172,8 +96,6 @@ describe("SkillGroupHeader", () => {
         isMultiSelect={true}
         selectedIds={new Set(["s1"])}
         onToggleGroupSelect={onToggleGroupSelect}
-        viewedPreset={null}
-        onToggleGroupPreset={vi.fn()}
         onSyncGroupToAgents={onSync}
         onEditGroupTags={onTags}
         onSaveGroupAsPreset={onSavePreset}

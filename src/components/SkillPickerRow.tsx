@@ -14,6 +14,8 @@ interface Props {
   selected: boolean;
   onToggle: (e: MouseEvent<HTMLDivElement>) => void;
   busy?: boolean;
+  statusLabelOverride?: Partial<Record<PickerStatus, string>>;
+  tooltipOverride?: Partial<Record<PickerStatus, string>>;
 }
 
 export function SkillPickerRow({
@@ -24,25 +26,28 @@ export function SkillPickerRow({
   selected,
   onToggle,
   busy,
+  statusLabelOverride,
+  tooltipOverride,
 }: Props) {
   const { t } = useTranslation();
   const selectable = status === "available" && !busy;
 
   const statusLabel: Record<PickerStatus, string> = {
     available: "",
-    installed: t("addFromLibrary.status.installed"),
-    conflict: t("addFromLibrary.status.conflict"),
-    unavailable: t("addFromLibrary.status.unavailable"),
+    installed: statusLabelOverride?.installed ?? t("addFromLibrary.status.installed"),
+    conflict: statusLabelOverride?.conflict ?? t("addFromLibrary.status.conflict"),
+    unavailable: statusLabelOverride?.unavailable ?? t("addFromLibrary.status.unavailable"),
   };
 
   const tooltip =
-    status === "conflict"
+    tooltipOverride?.[status] ??
+    (status === "conflict"
       ? t("addFromLibrary.tooltip.conflict")
       : status === "installed"
         ? t("addFromLibrary.tooltip.installed")
         : status === "unavailable"
           ? t("addFromLibrary.tooltip.unavailable")
-          : undefined;
+          : undefined);
 
   return (
     <div

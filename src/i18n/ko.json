@@ -388,9 +388,7 @@
     },
     "gitConfigEntry": "동기화 설정",
     "filters": {
-      "all": "전체",
-      "enabled": "사용 중",
-      "available": "사용 가능"
+      "all": "전체"
     },
     "sourceFilter": {
       "all": "모든 출처",

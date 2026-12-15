@@ -49,7 +49,7 @@ export function Sidebar() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
-  const { presets, viewedPreset, setViewedPresetId, closeSkillDetail, refreshPresets, refreshManagedSkills, projects, refreshProjects, tools, managedSkills, appUpdate } = useApp();
+  const { presets, closeSkillDetail, refreshPresets, refreshManagedSkills, projects, refreshProjects, tools, managedSkills, appUpdate } = useApp();
   const [showCreate, setShowCreate] = useState(false);
   const [showAddProject, setShowAddProject] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; icon?: string | null; description?: string | null } | null>(null);
@@ -174,21 +174,14 @@ export function Sidebar() {
 
   const handleSwitchPreset = (id: string) => {
     closeSkillDetail();
-    setViewedPresetId(id);
-    if (location.pathname !== "/my-skills") {
-      navigate("/my-skills");
-    }
+    navigate(`/presets/${id}`);
   };
 
   const handleCreatePreset = async (name: string, description?: string, icon?: string) => {
-    // Creating a preset only adds an empty group; it no longer becomes the
-    // active preset, so select it explicitly to open it for editing.
     const created = await api.createPreset(name, description, icon);
     await refreshPresets();
-    setViewedPresetId(created.id);
-    if (location.pathname === "/settings") {
-      navigate("/my-skills");
-    }
+    closeSkillDetail();
+    navigate(`/presets/${created.id}`);
     toast.success(t("preset.created"));
   };
 
@@ -208,9 +201,11 @@ export function Sidebar() {
 
   const handleDeletePreset = async () => {
     if (!deleteTarget) return;
-    await api.deletePreset(deleteTarget.id);
+    const deletedId = deleteTarget.id;
+    await api.deletePreset(deletedId);
     await Promise.all([refreshPresets(), refreshManagedSkills()]);
-    if (location.pathname === "/settings") {
+    if (location.pathname === `/presets/${deletedId}`) {
+      closeSkillDetail();
       navigate("/my-skills");
     }
     toast.success(t("preset.deleted"));
@@ -451,7 +446,7 @@ export function Sidebar() {
                       {...droppableProvided.droppableProps}
                     >
                       {orderedPresets.map((preset, index) => {
-                        const isActive = viewedPreset?.id === preset.id;
+                        const isActive = location.pathname === `/presets/${preset.id}`;
                         const presetIcon = getPresetIconOption(preset);
                         const PresetIcon = presetIcon.icon;
                         return (

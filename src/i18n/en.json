@@ -285,6 +285,8 @@
     "targetClickUninstall": "Click to uninstall",
     "targetInstalled": "{{name}} installed to {{agent}}",
     "targetUninstalled": "{{name}} uninstalled from {{agent}}",
+    "deployedStatus": "Deployed to at least one agent",
+    "undeployedStatus": "Not deployed to any agent",
     "gitRepoSync": "Sync",
     "gitRepoSyncing": "Syncing…",
     "gitRepoSynced": "Synced",
@@ -396,8 +398,14 @@
     "gitConfigEntry": "Sync Config",
     "filters": {
       "all": "All",
-      "enabled": "Enabled",
-      "available": "Available"
+      "deployed": "Deployed",
+      "undeployed": "Undeployed"
+    },
+    "sort": {
+      "label": "Sort skills",
+      "name": "Name (A–Z)",
+      "updated": "Recently Updated",
+      "deployed": "Deployed First"
     },
     "sourceFilter": {
       "all": "All Sources",
@@ -950,7 +958,8 @@
     "groupAvailableSummary": "{{selected}}/{{available}} available",
     "presetPicker": {
       "label": "Preset",
-      "clear": "Clear preset filter"
+      "clear": "Clear preset filter",
+      "unassigned": "Unassigned"
     },
     "errors": {
       "noTarget": "Select at least one target agent"
@@ -982,6 +991,37 @@
     "deleted": "Preset deleted",
     "created": "Preset created",
     "switched": "Switched to \"{{name}}\""
+  },
+  "presetDetail": {
+    "memberCount": "{{count}} skill(s)",
+    "addSkills": "Add Skills",
+    "deployAction": "Deploy…",
+    "coverageLabel": "Agent coverage",
+    "searchPlaceholder": "Search skills in this preset...",
+    "gridView": "Grid view",
+    "listView": "List view",
+    "emptyTitle": "No skills in this preset yet",
+    "emptyDesc": "Add skills from your Central Library to curate this preset. Editing membership never touches disk.",
+    "removeFromPreset": "Remove from Preset",
+    "removedFromPreset": "Removed \"{{name}}\" from {{preset}}",
+    "addedToPreset": "Added \"{{name}}\" to {{preset}}",
+    "addSheet": {
+      "title": "Add Skills to Preset",
+      "curationHint": "Pure curation — adding skills here does not deploy them to agents.",
+      "inPreset": "In Preset",
+      "inPresetTooltip": "Already in this Preset",
+      "ctaEmpty": "Pick skills to add to {{preset}}",
+      "cta": "Add {{count}} to {{preset}}",
+      "toastAdded": "Added {{count}} skill(s) to {{preset}}"
+    },
+    "deployDialog": {
+      "title": "Deploy \"{{preset}}\"",
+      "description": "Choose target global agents to deploy all {{count}} skill(s) in this preset, or undeploy them from selected agents.",
+      "deploy": "Deploy to Selected ({{count}})",
+      "undeploy": "Undeploy from Selected ({{count}})",
+      "deployedToast": "Deployed {{count}} target(s) for \"{{preset}}\"",
+      "undeployedToast": "Undeployed {{count}} target(s) for \"{{preset}}\""
+    }
   },
   "platform": {
     "fileManager": {

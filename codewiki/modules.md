@@ -4,17 +4,18 @@
 
 | 模块 / 路径 | 职责说明 |
 |---|---|
-| `src/App.tsx` | 路由定义（`/`、`/my-skills`、`/global-workspace`、`/lobster-workspace`、`/install`、`/backup`、`/project/:id`、`/settings`）及全局对话框挂载 |
-| `src/context/AppContext.tsx` | 全局应用状态（presets / tools / managedSkills / projects / appUpdate）、Tauri 事件监听与启动检查 |
+| `src/App.tsx` | 路由定义（`/`、`/my-skills`、`/presets/:presetId`、`/global-workspace`、`/lobster-workspace`、`/install`、`/backup`、`/project/:id`、`/settings`）及全局对话框挂载 |
+| `src/context/AppContext.tsx` | 全局应用状态（presets / tools / managedSkills / projects / appUpdate；已移除前端 `viewedPreset` 上下文，Preset 由 `/presets/:presetId` 路由驱动）、Tauri 事件监听与启动检查 |
 | `src/context/ThemeContext.tsx` | 主题（light / dark / system）管理 |
 | `src/views/Dashboard.tsx` | 仪表盘概览、覆盖率统计、项目同步异常聚合、Agent 自助管理（`manage-skills`）入口与空库旧版迁移引导横幅（`LegacyMigrationBanner`） |
-| `src/views/MySkills.tsx` | 中央仓库技能列表、空库旧版迁移引导横幅、来源/标签筛选、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量操作、更新检查与拖拽排序 |
+| `src/views/MySkills.tsx` | 中央仓库技能列表（完全脱离 Preset 上下文）、部署状态分段筛选（`all \| deployed \| undeployed`）、Channel/Source/Preset（含未归入）/Tag 四维筛选、显式排序（`name \| updated \| deployed`）、真实部署指示灯与所属 Preset 徽章、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量操作、更新检查 |
+| `src/views/PresetDetail.tsx` | Preset 专属视图（`/presets/:presetId`）：成员列表展示、搜索、Grid/List 切换、基于 `preset_skill_order` 的拖拽排序（`SortableSkillItem`）、一键移出成员、全局 Agents 覆盖度概览与显式部署弹层入口（`PresetDeployDialog`） |
 | `src/views/WorkspaceView.tsx`, `workspaceConfigs.ts` | 通用 Agent 工作区视图，通过 `CODING_WORKSPACE_CONFIG` / `LOBSTER_WORKSPACE_CONFIG` 驱动两类 Agent 页面 |
 | `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程；Git 预览与本地文件夹批量导入统一通过 `BatchImportDialog` 承接显式可选归组与部署 |
 | `src/views/ProjectDetail.tsx` | 项目级工作区与 Linked Workspace 管理（双向对比、导入/导出、启用/禁用） |
 | `src/views/Backup.tsx` | Git 备份、GitHub Device Flow 授权、快照版本恢复、冲突解决（keep mine / use remote / keep both） |
 | `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/排序/自定义工具、代理、按技能对象合并开关、自动更新与日志导出 |
-| `src/components/BatchImportDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `AddSkillsSheet.tsx` | 统一成组导入预览/策展弹窗、三态分组组头操作栏、抽屉 Preset 多选筛选与按来源分组勾选 |
+| `src/components/BatchImportDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `AddSkillsSheet.tsx`, `AddSkillsToPresetSheet.tsx`, `PresetDeployDialog.tsx`, `SortableSkillItem.tsx` | 统一成组导入预览/策展弹窗、三态分组组头操作栏、Preset 多选筛选器（含未归入）、按来源分组勾选抽屉（含 Preset 纯策展目标）、Preset 显式部署/卸载弹层与可访问拖拽排序项 |
 | `src/lib/tauri.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义 |
 | `src/i18n/index.ts`, `*.json` | 多语言初始化与语言回退（`en.json` 为基准，`zh.json` 必须全键对齐） |
 

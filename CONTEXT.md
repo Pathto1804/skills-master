@@ -23,13 +23,21 @@ A lightweight, many-to-many classification label attached to a Skill for filteri
 _Avoid_: Group, category, folder
 
 **Preset**:
-A user-named curation set of Skills that can be edited without touching agent directories and stacked with other Presets to deploy or remove a whole set at once.
-_Avoid_: Scenario (legacy internal name only), pack, collection, profile, active environment
+A user-named curation set of Skills with no implicit global active state; editing membership never touches disk, and Presets stack independently to deploy or remove sets at once (preserving shared Skills still held by another fully deployed Preset).
+_Avoid_: Scenario (legacy internal name only), pack, collection, profile, active environment, active preset, active scenario
+
+**Workspace**:
+The actual on-disk skills directory of a global Agent or a linked Project, which may contain both tracked Deployments from the Central Library and unmanaged local-only Skills.
+_Avoid_: Central Library, preset view
+
+**Deployment**:
+A tracked on-disk placement of a Central Library Skill inside a global Agent or Project Workspace via link or copy, changed only by explicit user action—never implicitly at startup or when enabling an Agent.
+_Avoid_: Enabled-in-preset, implicit startup sync
 
 ### Workflows & Actions
 
 **Deploy**:
-The explicit act of placing a Skill (or every Skill in a Preset) into one or more global Agent or Project directories via link or copy.
+The explicit act of placing a Skill (or every Skill in a Preset) into one or more global Agent or Project Workspaces via link or copy.
 _Avoid_: Enable (ambiguous between adding to a Preset and writing to an Agent), install-to-agent, activate-globally
 
 **Batch Import**:

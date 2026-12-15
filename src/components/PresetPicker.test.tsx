@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PresetPicker, type PresetFilterCandidate } from "./PresetPicker";
+import {
+  PresetPicker,
+  UNASSIGNED_PRESET_FILTER,
+  type PresetFilterCandidate,
+} from "./PresetPicker";
 import { cleanup, mount, pills } from "../test-utils/mount";
 
 vi.mock("react-i18next", () => ({
@@ -54,5 +58,20 @@ describe("PresetPicker", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
     expect(picker.buttons()).toHaveLength(1);
+  });
+
+  it("supports the Unassigned option alongside presets", () => {
+    const onChange = vi.fn();
+    const picker = render({ unassignedCount: 3, onChange });
+    act(() => picker.trigger().click());
+
+    const unassignedBtn = picker.rows().find((b) =>
+      b.textContent?.includes("addFromLibrary.presetPicker.unassigned")
+    )!;
+    expect(unassignedBtn).toBeDefined();
+    expect(unassignedBtn.textContent).toContain("3");
+
+    act(() => unassignedBtn.click());
+    expect(onChange).toHaveBeenCalledWith(new Set([UNASSIGNED_PRESET_FILTER]));
   });
 });

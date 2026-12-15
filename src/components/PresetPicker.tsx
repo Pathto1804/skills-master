@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Layers, Square, SquareCheck, X } from "lucide-react";
 import { cn } from "../utils";
 
+export const UNASSIGNED_PRESET_FILTER = "__unassigned__";
+
 export interface PresetFilterCandidate {
   id: string;
   name: string;
@@ -13,17 +15,27 @@ interface Props {
   candidates: PresetFilterCandidate[];
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
+  unassignedCount?: number;
   className?: string;
 }
 
 /**
- * Preset multi-select filter for AddSkillsSheet, matching SourcePicker's menu
- * interaction and keyboard handling.
+ * Preset multi-select filter for Central Library and AddSkillsSheet, matching
+ * SourcePicker's menu interaction and keyboard handling.
  */
-export function PresetPicker({ candidates, selected, onChange, className }: Props) {
+export function PresetPicker({
+  candidates,
+  selected,
+  onChange,
+  unassignedCount,
+  className,
+}: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const nothingToOffer = candidates.length === 0;
+  const showUnassigned =
+    unassignedCount !== undefined &&
+    (unassignedCount > 0 || selected.has(UNASSIGNED_PRESET_FILTER));
+  const nothingToOffer = candidates.length === 0 && !showUnassigned;
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +107,32 @@ export function PresetPicker({ candidates, selected, onChange, className }: Prop
                 </button>
               );
             })}
+            {showUnassigned && (
+              <>
+                {candidates.length > 0 && (
+                  <div className="my-1 border-t border-border-subtle" />
+                )}
+                <button
+                  type="button"
+                  aria-pressed={selected.has(UNASSIGNED_PRESET_FILTER)}
+                  onClick={() => toggle(UNASSIGNED_PRESET_FILTER)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-secondary hover:bg-surface-hover"
+                  title={t("addFromLibrary.presetPicker.unassigned")}
+                >
+                  {selected.has(UNASSIGNED_PRESET_FILTER) ? (
+                    <SquareCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  ) : (
+                    <Square className="h-3.5 w-3.5 shrink-0 text-faint" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("addFromLibrary.presetPicker.unassigned")}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-faint">
+                    {unassignedCount ?? 0}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
         </>
       )}

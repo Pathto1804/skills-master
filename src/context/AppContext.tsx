@@ -11,8 +11,6 @@ interface AppState {
   presets: Preset[];
   /** Backend-tracked "last applied to default targets". Drives the "Applied to..." status, not the sidebar selection. */
   activePreset: Preset | null;
-  /** Frontend-only "currently being viewed/edited" preset. Persisted to localStorage. UI selection. */
-  viewedPreset: Preset | null;
   tools: ToolInfo[];
   managedSkills: ManagedSkill[];
   projects: Project[];
@@ -29,7 +27,6 @@ interface AppState {
   refreshTools: () => Promise<void>;
   refreshManagedSkills: () => Promise<void>;
   refreshProjects: () => Promise<void>;
-  setViewedPresetId: (id: string) => void;
   applyPresetToDefault: (id: string) => Promise<void>;
   clearAppError: () => void;
   openHelp: () => void;
@@ -38,8 +35,6 @@ interface AppState {
   closeSkillDetail: () => void;
 }
 
-const VIEWED_PRESET_LS_KEY = "skills-master.viewedPresetId";
-
 const AppContext = createContext<AppState | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -47,13 +42,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const APP_UPDATE_TOAST_ID = "app-update-available";
   const [presets, setPresets] = useState<Preset[]>([]);
   const [activePreset, setActivePreset] = useState<Preset | null>(null);
-  const [viewedPresetId, setViewedPresetIdState] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(VIEWED_PRESET_LS_KEY);
-    } catch {
-      return null;
-    }
-  });
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -65,7 +53,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const autoCheckInFlightRef = useRef(false);
   const appUpdateCheckedRef = useRef(false);
   const lastUpdateNotificationRef = useRef<string | null>(null);
-  const lastActivePresetIdRef = useRef<string | null>(null);
 
   const setTranslatedError = useCallback((key: string) => {
     setAppError(i18n.t("common.loadFailed", { item: i18n.t(key) }));
@@ -79,27 +66,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ]);
       setPresets(s);
       setActivePreset(active);
-      const previousActiveId = lastActivePresetIdRef.current;
-      const nextActiveId = active?.id ?? null;
-      if (previousActiveId !== nextActiveId) {
-        lastActivePresetIdRef.current = nextActiveId;
-        // Carry the sidebar along only when the user was viewing the old
-        // active preset — that way an external switch (e.g. CLI) follows,
-        // but a user who's browsing some other preset isn't yanked away.
-        // Skip the initial load (previousActiveId === null) entirely so a
-        // persisted viewedPreset from localStorage isn't clobbered.
-        if (nextActiveId && previousActiveId !== null) {
-          setViewedPresetIdState((current) => {
-            if (current !== previousActiveId) return current;
-            try {
-              localStorage.setItem(VIEWED_PRESET_LS_KEY, nextActiveId);
-            } catch {
-              // localStorage may be unavailable; selection is still tracked in memory.
-            }
-            return nextActiveId;
-          });
-        }
-      }
       setAppError(null);
     } catch (e) {
       console.error("Failed to load presets:", e);
@@ -146,15 +112,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, [refreshManagedSkills, refreshProjects, refreshPresets, refreshTools]);
 
-  const setViewedPresetId = useCallback((id: string) => {
-    setViewedPresetIdState(id);
-    try {
-      localStorage.setItem(VIEWED_PRESET_LS_KEY, id);
-    } catch {
-      // localStorage may be unavailable; selection is still tracked in memory.
-    }
-  }, []);
-
   const handleApplyPresetToDefault = useCallback(
     async (id: string) => {
       await api.applyPresetToDefault(id);
@@ -162,29 +119,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [refreshManagedSkills, refreshPresets]
   );
-
-  // Resolve viewedPreset: persisted id > activePreset > first preset.
-  // Persist whichever resolves so the next launch matches what the user saw.
-  const viewedPreset = (() => {
-    if (viewedPresetId) {
-      const found = presets.find((s) => s.id === viewedPresetId);
-      if (found) return found;
-    }
-    return activePreset ?? presets[0] ?? null;
-  })();
-
-  useEffect(() => {
-    if (!viewedPreset) return;
-    if (viewedPreset.id !== viewedPresetId) {
-      // Persist the resolved fallback so subsequent reads are stable.
-      setViewedPresetIdState(viewedPreset.id);
-      try {
-        localStorage.setItem(VIEWED_PRESET_LS_KEY, viewedPreset.id);
-      } catch {
-        // ignore
-      }
-    }
-  }, [viewedPreset, viewedPresetId]);
 
   useEffect(() => {
     async function init() {
@@ -440,7 +374,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       value={{
         presets,
         activePreset,
-        viewedPreset,
         tools,
         managedSkills,
         projects,
@@ -455,7 +388,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshTools,
         refreshManagedSkills,
         refreshProjects,
-        setViewedPresetId,
         applyPresetToDefault: handleApplyPresetToDefault,
         clearAppError: () => setAppError(null),
         openHelp: () => setHelpOpen(true),

@@ -51,7 +51,7 @@ Skills Master 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构�
 
 ## 3. 前端启动与事件联动（`src/context/AppContext.tsx`）
 
-1. 初始化并行拉取 `presets`、`activePreset`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）。
+1. 初始化并行拉取 `presets`、`activePreset`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）；Preset 浏览上下文由路由参数 `/presets/:presetId` 驱动，不再在前端全局状态维护 `viewedPreset`。
 2. 订阅后端 Tauri 事件：
    - `app-files-changed`：经 500ms 防抖后全量刷新 `refreshAppData()`。
    - `skills-auto-updated`：刷新 `managedSkills` 并更新可用更新提示 Toast。
