@@ -312,10 +312,16 @@ export interface GitSkillPreview {
   rel_path: string;
   name: string;
   description: string | null;
+  already_installed: boolean;
 }
 
 export interface GitPreviewResult {
   temp_dir: string;
+  skills: GitSkillPreview[];
+}
+
+export interface LocalBatchPreviewResult {
+  folder_path: string;
   skills: GitSkillPreview[];
 }
 
@@ -324,14 +330,53 @@ export interface SkillInstallItem {
   name: string;
 }
 
+export interface BatchImportOptions {
+  tags?: string[];
+  preset_id?: string | null;
+  new_preset_name?: string | null;
+  deploy_tools?: string[];
+}
+
+export interface BatchInstallSummary {
+  installed_skill_ids: string[];
+  installed_count: number;
+  created_preset_id: string | null;
+  deployed_count: number;
+  deploy_skipped: string[];
+}
+
 export const previewGitInstall = (repoUrl: string) =>
   invoke<GitPreviewResult>("preview_git_install", { repoUrl });
 
-export const confirmGitInstall = (repoUrl: string, tempDir: string, items: SkillInstallItem[]) =>
-  invoke<void>("confirm_git_install", { repoUrl, tempDir, items });
+export const confirmGitInstall = (
+  repoUrl: string,
+  tempDir: string,
+  items: SkillInstallItem[],
+  options?: BatchImportOptions
+) =>
+  invoke<BatchInstallSummary>("confirm_git_install", {
+    repoUrl,
+    tempDir,
+    items,
+    options: options ?? null,
+  });
 
 export const cancelGitPreview = (tempDir: string) =>
   invoke<void>("cancel_git_preview", { tempDir });
+
+export const previewLocalBatchImport = (folderPath: string) =>
+  invoke<LocalBatchPreviewResult>("preview_local_batch_import", { folderPath });
+
+export const confirmLocalBatchImport = (
+  folderPath: string,
+  items: SkillInstallItem[],
+  options?: BatchImportOptions
+) =>
+  invoke<BatchInstallSummary>("confirm_local_batch_import", {
+    folderPath,
+    items,
+    options: options ?? null,
+  });
 
 export const installFromSkillssh = (source: string, skillId: string) =>
   invoke<void>("install_from_skillssh", { source, skillId });

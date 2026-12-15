@@ -18,7 +18,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
-  X,
   MoreHorizontal,
   Pencil,
   Calendar,
@@ -28,7 +27,17 @@ import { toast } from "sonner";
 import { cn } from "../utils";
 import { useApp } from "../context/AppContext";
 import * as api from "../lib/tauri";
-import type { ScanResult, SkillsShSkill, BatchImportResult, GitPreviewResult } from "../lib/tauri";
+import type {
+  BatchImportOptions,
+  BatchInstallSummary,
+  GitPreviewResult,
+  LocalBatchPreviewResult,
+  ScanResult,
+  SkillInstallItem,
+  SkillsShSkill,
+} from "../lib/tauri";
+import { BatchImportDialog } from "../components/BatchImportDialog";
+import { suggestSourceLabelAndTags } from "../lib/batchImport";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSearchParams, useNavigate } from "react-router-dom";
@@ -47,7 +56,15 @@ const SKILLS_SH_SITE_REF = /\/site\/([^/]+)\/([^/?#]+)\/?$/;
 
 export function InstallSkills() {
   const { t } = useTranslation();
-  const { refreshPresets, refreshManagedSkills, managedSkills, openSkillDetailById } = useApp();
+  const {
+    presets,
+    tools,
+    refreshPresets,
+    refreshManagedSkills,
+    refreshTools,
+    managedSkills,
+    openSkillDetailById,
+  } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<"market" | "local" | "git">("market");
@@ -67,8 +84,9 @@ export function InstallSkills() {
   const [gitCancelKey, setGitCancelKey] = useState<string | null>(null);
   const [gitPreview, setGitPreview] = useState<GitPreviewResult | null>(null);
   const [gitPreviewRepoUrl, setGitPreviewRepoUrl] = useState<string | null>(null);
-  const [gitSelections, setGitSelections] = useState<{ rel_path: string; name: string; description: string | null; selected: boolean }[]>([]);
-  const [gitConfirmLoading, setGitConfirmLoading] = useState(false);
+  const [localBatchPreview, setLocalBatchPreview] = useState<LocalBatchPreviewResult | null>(null);
+  const [batchConfirmLoading, setBatchConfirmLoading] = useState(false);
+  const [allTags, setAllTags] = useState<string[]>([]);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -182,6 +200,9 @@ export function InstallSkills() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [resetSourceOverflowState, sourceOverflowOpen]);
 
+  useEffect(() => {
+    api.getAllTags().then(setAllTags).catch(() => {});
+  }, [managedSkills]);
   useEffect(() => {
     const tab = searchParams.get("tab");
     if (tab === "market" || tab === "local" || tab === "git") {
@@ -362,7 +383,6 @@ export function InstallSkills() {
   };
 
   const handleBatchImportFolder = async () => {
-    let unlisten: (() => void) | null = null;
     try {
       const selected = await open({
         directory: true,
@@ -370,54 +390,12 @@ export function InstallSkills() {
       });
       if (!selected) return;
 
-      const toastId = toast.loading(t("install.local.batchImporting"));
-
-      unlisten = await listen<{ current: number; total: number; name: string }>(
-        "batch-import-progress",
-        (event) => {
-          const { current, total, name } = event.payload;
-          toast.loading(
-            t("install.local.batchProgress", { current, total, name }),
-            { id: toastId }
-          );
-        }
-      );
-
-      const result: BatchImportResult = await api.batchImportFolder(
-        selected as string
-      );
-
-      if (result.errors.length > 0) {
-        const previewErrors = result.errors.slice(0, 3).join("; ");
-        const remaining = result.errors.length - 3;
-        const detail = remaining > 0 ? `${previewErrors}; +${remaining} more` : previewErrors;
-        toast.error(
-          `${t("install.local.batchErrors", { count: result.errors.length })}: ${detail}`,
-          { id: toastId }
-        );
-      } else if (result.imported === 0) {
-        toast.info(
-          t("install.local.batchAllSkipped", { skipped: result.skipped }),
-          { id: toastId }
-        );
-      } else {
-        toast.success(
-          t("install.local.batchSuccess", {
-            imported: result.imported,
-            skipped: result.skipped,
-          }),
-          { id: toastId }
-        );
-      }
-
-      await Promise.all([refreshPresets(), refreshManagedSkills()]);
-      runScan();
+      const preview = await api.previewLocalBatchImport(selected as string);
+      setLocalBatchPreview(preview);
     } catch (error: unknown) {
       const message = getErrorMessage(error, t("common.error"));
       setLocalError(message);
       toast.error(message);
-    } finally {
-      unlisten?.();
     }
   };
 
@@ -499,12 +477,6 @@ export function InstallSkills() {
       toast.dismiss(toastId);
       setGitPreview(preview);
       setGitPreviewRepoUrl(url);
-      setGitSelections(preview.skills.map((s) => ({
-        rel_path: s.rel_path,
-        name: s.name,
-        description: s.description,
-        selected: true,
-      })));
     } catch (error: unknown) {
       if (getErrorKind(error) === "cancelled") {
         toast.info(t("install.toast.cancelled"), { id: toastId });
@@ -518,39 +490,92 @@ export function InstallSkills() {
     }
   };
 
-  const handleGitPreviewClose = () => {
-    if (gitConfirmLoading) return;
+  const handleBatchPreviewClose = () => {
+    if (batchConfirmLoading) return;
     if (gitPreview) {
       api.cancelGitPreview(gitPreview.temp_dir).catch(() => {});
     }
     setGitPreview(null);
     setGitPreviewRepoUrl(null);
-    setGitSelections([]);
+    setLocalBatchPreview(null);
   };
 
-  const handleGitConfirm = async () => {
-    if (!gitPreview) return;
-    const repoUrl = gitPreviewRepoUrl ?? gitUrl.trim();
-    if (!repoUrl) return;
-    const selected = gitSelections.filter((s) => s.selected);
-    if (selected.length === 0) return;
-    setGitConfirmLoading(true);
-    try {
-      await api.confirmGitInstall(
-        repoUrl,
-        gitPreview.temp_dir,
-        selected.map((s) => ({ rel_path: s.rel_path, name: s.name }))
+  const showBatchInstallSummaryToast = (
+    summary: BatchInstallSummary,
+    options: BatchImportOptions
+  ) => {
+    const hasPreset = Boolean(summary.created_preset_id || options.preset_id);
+    const baseText = hasPreset
+      ? t("install.batchImportDialog.summaryWithPreset", { count: summary.installed_count })
+      : t("install.batchImportDialog.summaryInstalled", { count: summary.installed_count });
+    const message =
+      summary.deployed_count > 0
+        ? `${baseText} · ${t("install.batchImportDialog.summaryDeployed", {
+            count: summary.deployed_count,
+          })}`
+        : baseText;
+    toast.success(message);
+    if (summary.deploy_skipped.length > 0) {
+      const preview = summary.deploy_skipped.slice(0, 3).join("; ");
+      const more =
+        summary.deploy_skipped.length > 3 ? `; +${summary.deploy_skipped.length - 3}` : "";
+      toast.warning(
+        t("install.batchImportDialog.summaryDeploySkipped", {
+          count: summary.deploy_skipped.length,
+          details: `${preview}${more}`,
+        })
       );
-      await Promise.all([refreshPresets(), refreshManagedSkills()]);
-      toast.success(t("install.toast.success", { name: selected.map((s) => s.name).join(", ") }));
-      setGitUrl("");
-      setGitPreview(null);
-      setGitPreviewRepoUrl(null);
-      setGitSelections([]);
+    }
+  };
+
+  const handleBatchPreviewConfirm = async (
+    items: SkillInstallItem[],
+    options: BatchImportOptions
+  ) => {
+    if (items.length === 0) return;
+    setBatchConfirmLoading(true);
+    try {
+      if (gitPreview) {
+        const repoUrl = gitPreviewRepoUrl ?? gitUrl.trim();
+        if (!repoUrl) return;
+        const summary = await api.confirmGitInstall(
+          repoUrl,
+          gitPreview.temp_dir,
+          items,
+          options
+        );
+        const results = await Promise.allSettled([
+          refreshPresets(),
+          refreshManagedSkills(),
+          refreshTools(),
+          api.getAllTags().then(setAllTags),
+        ]);
+        warnRejected(results, "post-git-install refresh");
+        showBatchInstallSummaryToast(summary, options);
+        setGitUrl("");
+        setGitPreview(null);
+        setGitPreviewRepoUrl(null);
+      } else if (localBatchPreview) {
+        const summary = await api.confirmLocalBatchImport(
+          localBatchPreview.folder_path,
+          items,
+          options
+        );
+        const results = await Promise.allSettled([
+          refreshPresets(),
+          refreshManagedSkills(),
+          refreshTools(),
+          runScanSilent(),
+          api.getAllTags().then(setAllTags),
+        ]);
+        warnRejected(results, "post-local-batch-import refresh");
+        showBatchInstallSummaryToast(summary, options);
+        setLocalBatchPreview(null);
+      }
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
     } finally {
-      setGitConfirmLoading(false);
+      setBatchConfirmLoading(false);
     }
   };
 
@@ -1524,120 +1549,32 @@ export function InstallSkills() {
         </div>
       )}
 
-      {/* Git preview / selection dialog */}
-      {gitPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div
-            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-            onClick={handleGitPreviewClose}
+      {/* Unified Batch Import / Git Preview Dialog */}
+      {(() => {
+        const activeMode = gitPreview ? "git" : localBatchPreview ? "local" : null;
+        const sourceRef = gitPreview
+          ? (gitPreviewRepoUrl ?? gitUrl.trim())
+          : (localBatchPreview?.folder_path ?? "");
+        const suggestion = activeMode
+          ? suggestSourceLabelAndTags(activeMode, sourceRef)
+          : { suggestedName: "", suggestedTags: [] };
+        return (
+          <BatchImportDialog
+            open={activeMode !== null}
+            mode={activeMode ?? "git"}
+            sourceLabel={sourceRef}
+            suggestedName={suggestion.suggestedName}
+            suggestedTags={suggestion.suggestedTags}
+            previewSkills={gitPreview?.skills ?? localBatchPreview?.skills ?? []}
+            presets={presets}
+            allTags={allTags}
+            tools={tools}
+            loading={batchConfirmLoading}
+            onClose={handleBatchPreviewClose}
+            onConfirm={handleBatchPreviewConfirm}
           />
-          <div className="relative w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-[14px] font-semibold text-primary">{t("install.gitPreview.title")}</h2>
-              <button
-                onClick={handleGitPreviewClose}
-                disabled={gitConfirmLoading}
-                className="rounded-md p-1 text-muted transition-colors hover:text-secondary"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mb-3 text-[13px] text-muted">{t("install.gitPreview.description")}</p>
-
-            {/* Select all / deselect all */}
-            <div className="mb-2 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setGitSelections((prev) => prev.map((s) => ({ ...s, selected: true })))}
-                disabled={gitConfirmLoading}
-                className="text-[13px] text-accent-light hover:underline"
-              >
-                {t("install.gitPreview.selectAll")}
-              </button>
-              <span className="text-faint">·</span>
-              <button
-                type="button"
-                onClick={() => setGitSelections((prev) => prev.map((s) => ({ ...s, selected: false })))}
-                disabled={gitConfirmLoading}
-                className="text-[13px] text-muted hover:underline"
-              >
-                {t("install.gitPreview.deselectAll")}
-              </button>
-            </div>
-
-            {gitSelections.length === 0 ? (
-              <p className="py-6 text-center text-[13px] text-muted">{t("install.gitPreview.empty")}</p>
-            ) : (
-              <div className="max-h-64 space-y-2 overflow-y-auto scrollbar-hide pr-1">
-                {gitSelections.map((item, idx) => (
-                  <div
-                    key={item.rel_path}
-                    className={cn(
-                      "flex items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
-                      item.selected
-                        ? "border-accent-border bg-accent-bg/40"
-                        : "border-border-subtle bg-background opacity-50"
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={item.selected}
-                      disabled={gitConfirmLoading}
-                      onChange={(e) =>
-                        setGitSelections((prev) =>
-                          prev.map((s, i) => i === idx ? { ...s, selected: e.target.checked } : s)
-                        )
-                      }
-                      className="h-4 w-4 shrink-0 accent-accent"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <input
-                        type="text"
-                        value={item.name}
-                        onChange={(e) =>
-                          setGitSelections((prev) =>
-                            prev.map((s, i) => i === idx ? { ...s, name: e.target.value } : s)
-                          )
-                        }
-                        disabled={!item.selected || gitConfirmLoading}
-                        placeholder={t("install.gitPreview.namePlaceholder")}
-                        className="app-input w-full bg-background py-1 text-[13px]"
-                      />
-                      {item.description ? (
-                        <p className="mt-1 truncate text-[12px] text-muted">{item.description}</p>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleGitPreviewClose}
-                disabled={gitConfirmLoading}
-                className="px-3 py-1.5 text-[13px] font-medium text-muted hover:text-secondary transition-colors"
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={handleGitConfirm}
-                disabled={gitConfirmLoading || gitSelections.every((s) => !s.selected)}
-                className="app-button-primary"
-              >
-                {gitConfirmLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <DownloadCloud className="h-3.5 w-3.5" />
-                )}
-                {t("install.gitPreview.confirm")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

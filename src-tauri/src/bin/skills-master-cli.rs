@@ -139,6 +139,15 @@ enum SkillsCommand {
         /// Add to given preset (by id or name) and sync agents
         #[arg(long, alias = "sync-scenario", value_name = "REF")]
         sync_preset: Option<String>,
+        /// Tag(s) to attach after install (repeatable; merges with existing tags)
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// Add to given preset (curate only, no agent deployment)
+        #[arg(long, value_name = "REF", conflicts_with_all = ["sync", "sync_preset"])]
+        preset: Option<String>,
+        /// Create the preset named by --preset if it does not exist yet
+        #[arg(long, requires = "preset")]
+        create_preset: bool,
     },
     Update {
         /// Skill ref (id / name / dir basename / central path). Omit for --all.
@@ -621,6 +630,8 @@ struct InstallReport {
     source_type: String,
     synced: bool,
     preset_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -986,6 +997,9 @@ fn run_skills(args: SkillsArgs, store: &SkillStore, json: bool) -> anyhow::Resul
             name,
             sync,
             sync_preset,
+            tags,
+            preset,
+            create_preset,
         } => {
             let kind = classify_ref(&reference, local, git, skillssh)?;
             let sync_target = if let Some(ref s) = sync_preset {
@@ -995,7 +1009,12 @@ fn run_skills(args: SkillsArgs, store: &SkillStore, json: bool) -> anyhow::Resul
             } else {
                 SyncTarget::None
             };
-            let report = run_install(store, &reference, name.as_deref(), kind, sync_target)?;
+            let curation = InstallCuration {
+                tags,
+                preset,
+                create_preset,
+            };
+            let report = run_install(store, &reference, name.as_deref(), kind, sync_target, curation)?;
             print_json(&report, json);
         }
         SkillsCommand::Update { reference, all } => {
@@ -1657,24 +1676,100 @@ fn resolve_sync_target(store: &SkillStore, target: &SyncTarget) -> anyhow::Resul
     }
 }
 
+#[derive(Debug, Default)]
+struct InstallCuration {
+    tags: Vec<String>,
+    preset: Option<String>,
+    create_preset: bool,
+}
+
+fn resolve_curate_preset_target(
+    store: &SkillStore,
+    reference: &str,
+    create_preset: bool,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let trimmed = reference.trim();
+    if trimmed.is_empty() {
+        bail!("preset name cannot be empty");
+    }
+    let scenarios = store.get_all_scenarios()?;
+    if trimmed == "current" {
+        if create_preset {
+            bail!("--create-preset cannot be used with 'current'");
+        }
+        let active = store
+            .get_active_scenario_id()?
+            .ok_or_else(|| map_app_err(AppError::not_found("no active preset")))?;
+        let found = scenarios
+            .into_iter()
+            .find(|s| s.id == active)
+            .ok_or_else(|| map_app_err(AppError::not_found("active preset not found")))?;
+        return Ok((Some(found.id), None));
+    }
+    let matches: Vec<_> = scenarios
+        .into_iter()
+        .filter(|s| s.id == trimmed || s.name == trimmed)
+        .collect();
+    match matches.len() {
+        1 => Ok((Some(matches.into_iter().next().unwrap().id), None)),
+        0 if create_preset => Ok((None, Some(trimmed.to_string()))),
+        0 => Err(map_app_err(AppError::not_found(format!(
+            "preset not found: {trimmed}"
+        )))),
+        _ => bail!("preset reference is ambiguous: {trimmed}"),
+    }
+}
+
 fn run_install(
     store: &SkillStore,
     reference: &str,
     name: Option<&str>,
     kind: InstallKind,
     sync: SyncTarget,
+    curation: InstallCuration,
 ) -> anyhow::Result<InstallReport> {
-    let preset_id = resolve_sync_target(store, &sync)?;
-    let synced = preset_id.is_some();
+    let sync_preset_id = resolve_sync_target(store, &sync)?;
+    let synced = sync_preset_id.is_some();
+
+    let (curate_preset_id, curate_new_preset_name) = match curation.preset.as_deref() {
+        Some(preset_ref) => resolve_curate_preset_target(store, preset_ref, curation.create_preset)?,
+        None => (None, None),
+    };
 
     let (skill_id, install_name, central_path, source_type) = match kind {
-        InstallKind::Local => install_local_action(store, reference, name, preset_id.as_deref())?,
-        InstallKind::Git => install_git_action(store, reference, name, preset_id.as_deref())?,
-        InstallKind::Skillssh => install_skillssh_action(store, reference, preset_id.as_deref())?,
+        InstallKind::Local => {
+            install_local_action(store, reference, name, sync_preset_id.as_deref())?
+        }
+        InstallKind::Git => {
+            install_git_action(store, reference, name, sync_preset_id.as_deref())?
+        }
+        InstallKind::Skillssh => {
+            install_skillssh_action(store, reference, sync_preset_id.as_deref())?
+        }
         InstallKind::WellKnown => {
-            install_well_known_action(store, reference, name, preset_id.as_deref())?
+            install_well_known_action(store, reference, name, sync_preset_id.as_deref())?
         }
     };
+
+    let created_preset_id = if !curation.tags.is_empty()
+        || curate_preset_id.is_some()
+        || curate_new_preset_name.is_some()
+    {
+        let _lock = RepoLock::acquire_foreground("cli install curation")?;
+        cmd::apply_post_install_curation_unlocked(
+            store,
+            std::slice::from_ref(&skill_id),
+            &curation.tags,
+            curate_preset_id.as_deref(),
+            curate_new_preset_name.as_deref(),
+        )
+        .map_err(map_app_err)?
+    } else {
+        None
+    };
+
+    let final_preset_id = created_preset_id.or(curate_preset_id).or(sync_preset_id);
+    let final_tags = store.get_tags_for_skill(&skill_id).unwrap_or_default();
 
     Ok(InstallReport {
         ok: true,
@@ -1683,7 +1778,8 @@ fn run_install(
         central_path,
         source_type,
         synced,
-        preset_id,
+        preset_id: final_preset_id,
+        tags: final_tags,
     })
 }
 
@@ -2533,6 +2629,7 @@ fn run_adopt(
             source_type,
             synced: false,
             preset_id: None,
+            tags: Vec::new(),
         });
     }
 
@@ -3872,6 +3969,14 @@ fn error_envelope(err: &anyhow::Error) -> serde_json::Value {
             object.insert("error".into(), serde_json::Value::String(message));
             value
         }
+        Some(app_err) if app_err.kind == app_lib::core::error::ErrorKind::NotFound => {
+            serde_json::json!({
+                "ok": false,
+                "code": "NOT_FOUND",
+                "message": message.clone(),
+                "error": message,
+            })
+        }
         _ => serde_json::json!({
             "ok": false,
             "code": "COMMAND_FAILED",
@@ -4792,6 +4897,134 @@ mod tests {
             .unwrap()
             .remove(0);
         assert!(report.skipped);
+    }
+
+    static RUNTIME_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct BaseDirGuard(std::sync::MutexGuard<'static, ()>);
+    impl Drop for BaseDirGuard {
+        fn drop(&mut self) {
+            central_repo::set_runtime_base_dir_override(None);
+            central_repo::set_runtime_skills_dir_override(None);
+        }
+    }
+
+    #[test]
+    fn parses_install_curation_flags_and_rejects_sync_conflict() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("skills-master-cli").chain(args.iter().copied()))
+        };
+        assert!(parse(&[
+            "skills",
+            "install",
+            "./demo",
+            "--tag",
+            "web",
+            "--tag",
+            "frontend",
+            "--preset",
+            "Web",
+            "--create-preset",
+        ])
+        .is_ok());
+
+        assert!(
+            parse(&["skills", "install", "./demo", "--create-preset"]).is_err(),
+            "--create-preset requires --preset"
+        );
+        assert!(
+            parse(&["skills", "install", "./demo", "--preset", "Web", "--sync"]).is_err(),
+            "--preset conflicts with --sync"
+        );
+        assert!(
+            parse(&[
+                "skills",
+                "install",
+                "./demo",
+                "--preset",
+                "Web",
+                "--sync-preset",
+                "Other"
+            ])
+            .is_err(),
+            "--preset conflicts with --sync-preset"
+        );
+    }
+
+    #[test]
+    fn install_curation_tags_and_preset_do_not_deploy_and_missing_preset_returns_not_found() {
+        let lock = RUNTIME_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = BaseDirGuard(lock);
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join("central");
+        central_repo::set_runtime_base_dir_override(Some(base.clone()));
+        central_repo::set_runtime_skills_dir_override(None);
+        fs::create_dir_all(central_repo::skills_dir()).unwrap();
+        let store = SkillStore::new(&base.join("skills.db")).unwrap();
+
+        let src = tmp.path().join("src-skill");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: curated-skill\n---\n# curated\n").unwrap();
+
+        let err = run_install(
+            &store,
+            src.to_str().unwrap(),
+            None,
+            InstallKind::Local,
+            SyncTarget::None,
+            InstallCuration {
+                tags: vec!["a".to_string()],
+                preset: Some("MissingPreset".to_string()),
+                create_preset: false,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error_envelope(&err)["code"], "NOT_FOUND");
+        assert!(store
+            .get_skill_by_central_path(&central_repo::skills_dir().join("curated-skill").to_string_lossy())
+            .unwrap()
+            .is_none());
+
+        let report = run_install(
+            &store,
+            src.to_str().unwrap(),
+            None,
+            InstallKind::Local,
+            SyncTarget::None,
+            InstallCuration {
+                tags: vec!["web".to_string(), "frontend".to_string()],
+                preset: Some("Frontend".to_string()),
+                create_preset: true,
+            },
+        )
+        .unwrap();
+        assert!(report.ok);
+        assert!(!report.synced);
+        assert_eq!(report.tags, vec!["frontend".to_string(), "web".to_string()]);
+        let preset_id = report.preset_id.clone().expect("created preset id");
+        assert!(store.get_targets_for_skill(&report.skill_id).unwrap().is_empty());
+        assert_eq!(
+            store.get_skill_ids_for_scenario(&preset_id).unwrap(),
+            vec![report.skill_id.clone()]
+        );
+
+        let report2 = run_install(
+            &store,
+            src.to_str().unwrap(),
+            None,
+            InstallKind::Local,
+            SyncTarget::None,
+            InstallCuration {
+                tags: vec!["ui".to_string()],
+                preset: Some("Frontend".to_string()),
+                create_preset: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(report2.skill_id, report.skill_id);
+        assert_eq!(
+            store.get_tags_for_skill(&report.skill_id).unwrap(),
+            vec!["frontend".to_string(), "ui".to_string(), "web".to_string()]
+        );
     }
 }
 

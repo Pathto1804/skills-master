@@ -1043,6 +1043,8 @@ pub fn run() {
             commands::skills::delete_tag,
             commands::skills::cancel_install,
             commands::skills::batch_import_folder,
+            commands::skills::preview_local_batch_import,
+            commands::skills::confirm_local_batch_import,
             // Sync
             commands::sync::sync_skill_to_tool,
             commands::sync::unsync_skill_from_tool,
