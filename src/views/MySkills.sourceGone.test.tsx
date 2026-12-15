@@ -32,7 +32,7 @@ vi.mock("../context/AppContext", () => {
     useOptionalApp: () => null,
   };
 });
-vi.mock("../hooks/useSkillViewMode", () => ({ useSkillViewMode: () => ["list", vi.fn(), false, vi.fn()] }));
+vi.mock("../hooks/useSkillViewMode", () => ({ useSkillViewMode: () => ["list", vi.fn(), "none", vi.fn()] }));
 vi.mock("../lib/tauri", () => ({
   getAllTags: vi.fn(async () => []),
   gitBackupPendingConflicts: vi.fn(async () => []),

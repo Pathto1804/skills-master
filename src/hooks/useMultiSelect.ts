@@ -85,6 +85,17 @@ export function useMultiSelect<T>({
     });
   };
 
+  const selectMany = (keys: string[], select: boolean) => {
+    setRawSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const key of keys) {
+        if (select) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
+
   const isAllSelected =
     filtered.length > 0 && filtered.every((s) => selectedIds.has(getKey(s)));
 
@@ -122,6 +133,7 @@ export function useMultiSelect<T>({
     setIsMultiSelect,
     selectedIds,
     toggleSelect,
+    selectMany,
     isAllSelected,
     anyDisabled,
     handleSelectAll,

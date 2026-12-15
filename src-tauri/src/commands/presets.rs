@@ -320,6 +320,25 @@ pub async fn remove_skill_from_preset(
     result
 }
 
+#[tauri::command]
+pub async fn set_preset_skills_batch(
+    app: tauri::AppHandle,
+    preset_id: String,
+    skill_ids: Vec<String>,
+    add: bool,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        set_preset_skills_internal(&store, &preset_id, &skill_ids, add)
+    })
+    .await?;
+    if result.is_ok() {
+        refresh_tray_menu_best_effort(&app);
+    }
+    result
+}
+
 /// Add or remove a pre-resolved set of skills from one preset under the repo
 /// lock. Membership edits are curation-only and deliberately do not deploy.
 pub fn set_preset_skills_internal(
@@ -754,5 +773,38 @@ mod tests {
         assert!(targets.iter().any(|target| {
             target.skill_id == "second" && target.target_path.ends_with("skill123-2")
         }));
+    }
+
+    #[test]
+    fn set_preset_skills_batch_adds_and_removes_atomically_and_persists_metadata() {
+        struct BaseDirGuard(std::sync::MutexGuard<'static, ()>);
+        impl Drop for BaseDirGuard {
+            fn drop(&mut self) {
+                crate::core::central_repo::set_test_base_dir_override(None);
+            }
+        }
+        let _guard = BaseDirGuard(crate::core::central_repo::test_base_dir_lock());
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join("central");
+        crate::core::central_repo::set_test_base_dir_override(Some(base.clone()));
+        let skills_root = crate::core::central_repo::skills_dir();
+        fs::create_dir_all(&skills_root).unwrap();
+        let store = SkillStore::new(&base.join("test.db")).unwrap();
+
+        let d1 = write_skill_dir(&skills_root, "alpha");
+        let d2 = write_skill_dir(&skills_root, "beta");
+        store.insert_skill(&sample_skill("s1", "alpha", &d1)).unwrap();
+        store.insert_skill(&sample_skill("s2", "beta", &d2)).unwrap();
+        store.insert_scenario(&sample_scenario("p1", "Web")).unwrap();
+
+        set_preset_skills_internal(&store, "p1", &["s1".into(), "s2".into()], true).unwrap();
+        assert_eq!(store.get_skill_ids_for_scenario("p1").unwrap(), vec!["s1", "s2"]);
+
+        set_preset_skills_internal(&store, "p1", &["s1".into()], false).unwrap();
+        assert_eq!(store.get_skill_ids_for_scenario("p1").unwrap(), vec!["s2"]);
+
+        let fresh = SkillStore::new(&base.join("reindex.db")).unwrap();
+        crate::core::sync_metadata::reindex_from_metadata(&fresh).unwrap();
+        assert_eq!(fresh.get_skill_ids_for_scenario("p1").unwrap(), vec!["s2"]);
     }
 }

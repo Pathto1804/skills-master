@@ -18,8 +18,6 @@ import {
   Square,
   GripVertical,
   Circle,
-  ChevronDown,
-  ChevronRight,
   FolderTree,
   Pencil,
   Share2,
@@ -41,6 +39,8 @@ import { LegacyMigrationBanner } from "../components/LegacyMigrationBanner";
 import { MultiSelectToolbar } from "../components/MultiSelectToolbar";
 import { BatchTagDialog } from "../components/BatchTagDialog";
 import { BatchSyncAgentDialog } from "../components/BatchSyncAgentDialog";
+import { CreatePresetDialog } from "../components/CreatePresetDialog";
+import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { SyncDots } from "../components/SyncDots";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
@@ -57,6 +57,12 @@ import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { countHiddenSelected, hiddenSelectionTexts } from "../lib/selectionVisibility";
 import { buildSkillRows, renderedSkillIds, type SkillListRow } from "../lib/skillRows";
+import {
+  buildTagGroups,
+  sourceGroupsToSkillGroups,
+  UNTAGGED_GROUP_KEY,
+  type SkillGroup,
+} from "../lib/skillGroups";
 import { channelsForSkills } from "../lib/skillChannels";
 import { ChannelPills } from "../components/ChannelPills";
 import { SourcePicker } from "../components/SourcePicker";
@@ -160,13 +166,15 @@ export function MySkills() {
     refreshPresets,
     refreshManagedSkills,
     refreshTools,
+    setViewedPresetId,
     detailSkillId,
     openSkillDetailById,
     closeSkillDetail,
     projects,
     refreshProjects,
   } = useApp();
-  const [viewMode, setViewMode, groupBySource, setGroupBySource] = useSkillViewMode();
+  const [viewMode, setViewMode, groupBy, setGroupBy] = useSkillViewMode();
+  const activeGroupBy = groupBy === "source" || groupBy === "tag" ? groupBy : "none";
   // Grouping is a view preference, so it persists; which groups are open is
   // session state, because a group the user expanded once is not a statement
   // about the next launch.
@@ -192,6 +200,12 @@ export function MySkills() {
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
+  const [groupSyncSkills, setGroupSyncSkills] = useState<ManagedSkill[] | null>(null);
+  const [groupTagSkills, setGroupTagSkills] = useState<ManagedSkill[] | null>(null);
+  const [saveGroupPreset, setSaveGroupPreset] = useState<{
+    initialName: string;
+    skills: ManagedSkill[];
+  } | null>(null);
   const [batchToggling, setBatchToggling] = useState(false);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
@@ -389,34 +403,44 @@ export function MySkills() {
   // keep the labels of the pre-selection groups: path labels are
   // disambiguated against the other paths, so a group rebuilt from the
   // survivors alone would read `skills` again instead of `a/skills`.
-  const sourceGroups = useMemo(() => {
-    if (!groupBySource) return null;
-    if (sourceSelection.size === 0) return preSelectionSourceGroups;
-    const labels = new Map(preSelectionSourceGroups.map((group) => [group.key, group.label]));
-    return buildSourceGroups(filtered).map((group) => {
-      const known = labels.get(group.key);
-      return known === undefined ? group : { ...group, label: known };
-    });
-  }, [groupBySource, sourceSelection.size, preSelectionSourceGroups, filtered]);
+  const activeGroups = useMemo<SkillGroup[] | null>(() => {
+    if (activeGroupBy === "tag") {
+      return buildTagGroups(filtered);
+    }
+    if (activeGroupBy === "source") {
+      if (sourceSelection.size === 0) {
+        return sourceGroupsToSkillGroups(preSelectionSourceGroups);
+      }
+      const labels = new Map(preSelectionSourceGroups.map((group) => [group.key, group.label]));
+      return sourceGroupsToSkillGroups(
+        buildSourceGroups(filtered).map((group) => {
+          const known = labels.get(group.key);
+          return known === undefined ? group : { ...group, label: known };
+        })
+      );
+    }
+    return null;
+  }, [activeGroupBy, sourceSelection.size, preSelectionSourceGroups, filtered]);
 
-  // A search forces every Source open: a query that matched something inside a
+  // A search forces every group open: a query that matched something inside a
   // collapsed group would otherwise look like no match at all.
   const searching = normalizedQuery !== "";
   const sourceRows = useMemo<SkillListRow[]>(
     () =>
       buildSkillRows({
-        groups: sourceGroups,
+        groups: activeGroups,
         skills: filtered,
-        openBySource: groupOpen,
+        openByGroup: groupOpen,
         searching,
       }),
-    [sourceGroups, filtered, groupOpen, searching]
+    [activeGroups, filtered, groupOpen, searching]
   );
 
   const {
     isMultiSelect, setIsMultiSelect,
     selectedIds,
     toggleSelect,
+    selectMany,
     isAllSelected,
     anyDisabled,
     handleSelectAll,
@@ -437,7 +461,13 @@ export function MySkills() {
       filterMode,
       viewedPreset?.id ?? null,
     ]),
-    escapeEnabled: !batchTagDialogOpen && !batchSyncDialogOpen && !batchDeleteConfirm,
+    escapeEnabled:
+      !batchTagDialogOpen &&
+      !batchSyncDialogOpen &&
+      !batchDeleteConfirm &&
+      !groupSyncSkills &&
+      !groupTagSkills &&
+      !saveGroupPreset,
   });
 
   // Selected skills with no row on screen: the skills of a Source collapsed
@@ -491,9 +521,9 @@ export function MySkills() {
     [filtered, viewedPreset]
   );
 
-  // Grouped order is source order, not the preset's order, so dragging would
+  // Grouped order is source/tag order, not the preset's order, so dragging would
   // move a skill to a position the user cannot see.
-  const canDrag = !!viewedPreset && !groupBySource;
+  const canDrag = !!viewedPreset && activeGroupBy === "none";
 
   const refreshGitStatus = useCallback(async () => {
     try {
@@ -694,77 +724,56 @@ export function MySkills() {
     }
   };
 
-  const handleBatchEditTags = async (adds: string[], removes: string[]) => {
-    const selectedSkillsList = skills.filter((s) => selectedIds.has(s.id));
-    let updated = 0;
-    let failed = 0;
-    for (const skill of selectedSkillsList) {
-      const removeSet = new Set(removes);
-      const remaining = skill.tags.filter((tag) => !removeSet.has(tag));
-      const merged = [...remaining];
-      for (const tag of adds) {
-        if (!merged.includes(tag)) merged.push(tag);
+  const handleEditTagsForSkills = async (
+    targetSkills: ManagedSkill[],
+    adds: string[],
+    removes: string[]
+  ) => {
+    const ids = Array.from(new Set(targetSkills.map((s) => s.id)));
+    if (ids.length === 0) return;
+    try {
+      const result = await api.batchEditSkillTags(ids, adds, removes);
+      if (result.updated > 0) {
+        toast.success(t("mySkills.batchTagsUpdated", { count: result.updated }));
       }
-      const changed =
-        merged.length !== skill.tags.length ||
-        merged.some((tag, i) => tag !== skill.tags[i]);
-      if (!changed) continue;
-      try {
-        await api.setSkillTags(skill.id, merged);
-        updated++;
-      } catch {
-        failed++;
-      }
+      await Promise.all([refreshManagedSkills(), refreshAllTags()]);
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
     }
-    if (updated > 0) {
-      toast.success(t("mySkills.batchTagsUpdated", { count: updated }));
-    }
-    if (failed > 0) {
-      toast.error(t("mySkills.batchTagsFailed", { count: failed }));
-    }
-    await refreshManagedSkills();
-    await refreshAllTags();
   };
 
-  const handleBatchTogglePreset = async () => {
-    if (!viewedPreset || batchToggling) return;
-    const enabling = anyDisabled;
-    let count = 0;
-    let failed = 0;
+  const handleTogglePresetBatch = async (skillIds: string[], enabling: boolean) => {
+    if (!viewedPreset || batchToggling || skillIds.length === 0) return;
     setBatchToggling(true);
     try {
-      for (const skill of togglableSelectedSkills) {
-        try {
-          if (enabling) {
-            await api.addSkillToPreset(skill.id, viewedPreset.id);
-          } else {
-            await api.removeSkillFromPreset(skill.id, viewedPreset.id);
-          }
-          count++;
-        } catch {
-          failed++;
-          // continue with remaining
-        }
-      }
-      if (count > 0) {
-        toast.success(enabling
-          ? t("mySkills.batchEnabled", { count })
-          : t("mySkills.batchDisabled", { count }));
-      }
-      if (failed > 0) {
-        toast.error(t("mySkills.batchToggleFailed", { count: failed }));
-      }
+      await api.setPresetSkillsBatch(viewedPreset.id, skillIds, enabling);
+      toast.success(
+        enabling
+          ? t("mySkills.batchEnabled", { count: skillIds.length })
+          : t("mySkills.batchDisabled", { count: skillIds.length })
+      );
       await Promise.all([refreshManagedSkills(), refreshPresets()]);
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
     } finally {
       setBatchToggling(false);
     }
   };
 
-  const handleBatchSyncAgents = async (agentKeys: string[]) => {
-    const selectedSkillsList = skills.filter((s) => selectedIds.has(s.id));
+  const handleBatchTogglePreset = async () => {
+    await handleTogglePresetBatch(
+      togglableSelectedSkills.map((s) => s.id),
+      anyDisabled
+    );
+  };
+
+  const handleSyncAgentsForSkills = async (
+    targetSkills: ManagedSkill[],
+    agentKeys: string[]
+  ) => {
     let synced = 0;
     let failed = 0;
-    for (const skill of selectedSkillsList) {
+    for (const skill of targetSkills) {
       for (const agentKey of agentKeys) {
         if (skill.targets.some((target) => target.tool === agentKey)) continue;
         try {
@@ -784,8 +793,8 @@ export function MySkills() {
     await Promise.all([refreshManagedSkills(), refreshTools()]);
   };
 
-  const handleBatchRefresh = async () => {
-    const refreshableSkills = skills.filter((skill) => selectedIds.has(skill.id) && canRefresh(skill));
+  const handleUpdateSkillBatch = async (targetSkills: ManagedSkill[]) => {
+    const refreshableSkills = targetSkills.filter(canRefresh);
     if (refreshableSkills.length === 0) return;
 
     setBatchUpdating(true);
@@ -817,6 +826,31 @@ export function MySkills() {
       await refreshManagedSkills();
       setBatchUpdating(false);
     }
+  };
+
+  const handleBatchRefresh = async () => {
+    await handleUpdateSkillBatch(skills.filter((skill) => selectedIds.has(skill.id)));
+  };
+
+  const handleCreatePresetFromGroup = async (
+    name: string,
+    description?: string,
+    icon?: string
+  ) => {
+    if (!saveGroupPreset) return;
+    const ids = Array.from(new Set(saveGroupPreset.skills.map((s) => s.id)));
+    const created = await api.createPreset(name, description, icon);
+    if (ids.length > 0) {
+      await api.setPresetSkillsBatch(created.id, ids, true);
+    }
+    setViewedPresetId(created.id);
+    await Promise.all([refreshPresets(), refreshManagedSkills()]);
+    toast.success(
+      t("mySkills.groupHeader.savedAsPreset", {
+        name: created.name,
+        count: ids.length,
+      })
+    );
   };
 
   /** The update the user has been asked to confirm, and what it would remove. */
@@ -1351,16 +1385,28 @@ export function MySkills() {
               <List className="h-4 w-4" />
             </button>
             <button
-              onClick={() => setGroupBySource(!groupBySource)}
-              aria-pressed={groupBySource}
+              onClick={() => setGroupBy(activeGroupBy === "source" ? "none" : "source")}
+              aria-pressed={activeGroupBy === "source"}
               className={cn(
                 "rounded-md p-2 transition-colors outline-none",
-                groupBySource ? "bg-surface-active text-secondary" : "text-muted hover:text-tertiary"
+                activeGroupBy === "source" ? "bg-surface-active text-secondary" : "text-muted hover:text-tertiary"
               )}
               title={t("mySkills.groupBySource")}
               aria-label={t("mySkills.groupBySource")}
             >
               <FolderTree className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setGroupBy(activeGroupBy === "tag" ? "none" : "tag")}
+              aria-pressed={activeGroupBy === "tag"}
+              className={cn(
+                "rounded-md p-2 transition-colors outline-none",
+                activeGroupBy === "tag" ? "bg-surface-active text-secondary" : "text-muted hover:text-tertiary"
+              )}
+              title={t("mySkills.groupByTag")}
+              aria-label={t("mySkills.groupByTag")}
+            >
+              <Tag className="h-4 w-4" />
             </button>
 
             {/* Selection can stay active in either view. */}
@@ -1508,47 +1554,45 @@ export function MySkills() {
           >
           {sourceRows.map((row) => {
             if (row.kind === "group") {
-              const label = row.group.label || t("mySkills.sourcePicker.unknownSource");
-              const header = (
-                <>
-                  {row.expanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">{label}</span>
-                  <span className="shrink-0 text-[11px] font-medium text-faint">
-                    {row.group.count}
-                  </span>
-                </>
-              );
-              const layout = cn(
-                "flex items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-[12px] font-semibold text-muted",
-                viewMode === "grid" && "col-span-full"
-              );
-
-              // A search forces every source open, so folding is not available
-              // and a toggle would be a button that cannot do anything. It is a
-              // plain row until the query is cleared.
-              if (!row.collapsible) {
-                return (
-                  <div key={`group-${row.group.key}`} className={layout}>
-                    {header}
-                  </div>
-                );
-              }
+              const label =
+                row.group.kind === "tag"
+                  ? (row.group.label ?? t("mySkills.tags.untagged"))
+                  : (row.group.label || t("mySkills.sourcePicker.unknownSource"));
+              const refreshableInGroup = row.group.skills.filter(canRefresh);
 
               return (
-                <button
+                <SkillGroupHeader
                   key={`group-${row.group.key}`}
-                  onClick={() =>
+                  group={row.group}
+                  label={label}
+                  expanded={row.expanded}
+                  collapsible={row.collapsible}
+                  onToggleExpand={() =>
                     setGroupOpen((prev) => ({ ...prev, [row.group.key]: !row.expanded }))
                   }
-                  aria-expanded={row.expanded}
-                  className={cn(layout, "transition-colors hover:bg-surface-hover hover:text-secondary")}
-                >
-                  {header}
-                </button>
+                  isMultiSelect={isMultiSelect}
+                  selectedIds={selectedIds}
+                  onToggleGroupSelect={(ids, select) => selectMany(ids, select)}
+                  viewedPreset={viewedPreset}
+                  presetToggling={batchToggling}
+                  onToggleGroupPreset={(ids, add) => {
+                    void handleTogglePresetBatch(ids, add);
+                  }}
+                  onSyncGroupToAgents={(groupSkills) => setGroupSyncSkills(groupSkills)}
+                  onEditGroupTags={(groupSkills) => setGroupTagSkills(groupSkills)}
+                  onSaveGroupAsPreset={(suggestedName, groupSkills) =>
+                    setSaveGroupPreset({
+                      initialName: row.group.key === UNTAGGED_GROUP_KEY ? "" : suggestedName,
+                      skills: groupSkills,
+                    })
+                  }
+                  refreshableSkills={refreshableInGroup}
+                  onBatchUpdateGroup={(groupSkills) => {
+                    void handleUpdateSkillBatch(groupSkills);
+                  }}
+                  batchUpdating={batchUpdating}
+                  className={viewMode === "grid" ? "col-span-full" : undefined}
+                />
               );
             }
 
@@ -1570,7 +1614,7 @@ export function MySkills() {
             if (viewMode === "grid") {
               return (
                 <SortableSkillItem
-                  key={skill.id}
+                  key={row.rowKey}
                   id={skill.id}
                   disabled={!canDrag}
                   className={
@@ -1756,7 +1800,7 @@ export function MySkills() {
 
             return (
               <SortableSkillItem
-                key={skill.id}
+                key={row.rowKey}
                 id={skill.id}
                 disabled={!canDrag}
                 className={menuSkillId === skill.id ? "relative z-30" : undefined}
@@ -2053,19 +2097,50 @@ export function MySkills() {
         </>
       )}
       <BatchTagDialog
-        open={batchTagDialogOpen}
-        skills={skills.filter((s) => selectedIds.has(s.id))}
+        open={batchTagDialogOpen || groupTagSkills !== null}
+        skills={groupTagSkills ?? skills.filter((s) => selectedIds.has(s.id))}
         allTags={allTags}
-        onClose={() => setBatchTagDialogOpen(false)}
-        onApply={handleBatchEditTags}
+        onClose={() => {
+          setBatchTagDialogOpen(false);
+          setGroupTagSkills(null);
+        }}
+        onApply={(adds, removes) =>
+          handleEditTagsForSkills(
+            groupTagSkills ?? skills.filter((s) => selectedIds.has(s.id)),
+            adds,
+            removes
+          )
+        }
       />
 
       <BatchSyncAgentDialog
-        open={batchSyncDialogOpen}
-        skills={skills.filter((s) => selectedIds.has(s.id))}
+        open={batchSyncDialogOpen || groupSyncSkills !== null}
+        skills={groupSyncSkills ?? skills.filter((s) => selectedIds.has(s.id))}
         tools={tools}
-        onClose={() => setBatchSyncDialogOpen(false)}
-        onApply={handleBatchSyncAgents}
+        onClose={() => {
+          setBatchSyncDialogOpen(false);
+          setGroupSyncSkills(null);
+        }}
+        onApply={(agentKeys) =>
+          handleSyncAgentsForSkills(
+            groupSyncSkills ?? skills.filter((s) => selectedIds.has(s.id)),
+            agentKeys
+          )
+        }
+      />
+
+      <CreatePresetDialog
+        open={saveGroupPreset !== null}
+        initialName={saveGroupPreset?.initialName ?? ""}
+        subtitle={
+          saveGroupPreset
+            ? t("mySkills.groupHeader.saveAsPresetSubtitle", {
+                count: saveGroupPreset.skills.length,
+              })
+            : undefined
+        }
+        onClose={() => setSaveGroupPreset(null)}
+        onCreate={handleCreatePresetFromGroup}
       />
     </div>
   );

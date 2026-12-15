@@ -4208,6 +4208,87 @@ pub fn resync_copy_targets(store: &SkillStore, skill_id: &str) -> Result<(), App
     Ok(())
 }
 
+#[derive(Debug, Serialize)]
+pub struct BatchEditSkillTagsResult {
+    pub updated: usize,
+}
+
+#[tauri::command]
+pub async fn batch_edit_skill_tags(
+    skill_ids: Vec<String>,
+    adds: Vec<String>,
+    removes: Vec<String>,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<BatchEditSkillTagsResult, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let updated = batch_edit_skill_tags_internal(&store, &skill_ids, &adds, &removes)?;
+        Ok(BatchEditSkillTagsResult { updated })
+    })
+    .await?
+}
+
+pub fn batch_edit_skill_tags_internal(
+    store: &SkillStore,
+    skill_ids: &[String],
+    adds: &[String],
+    removes: &[String],
+) -> Result<usize, AppError> {
+    let mut normalized_adds = Vec::new();
+    for tag in adds {
+        let trimmed = tag.trim();
+        if !trimmed.is_empty() && !normalized_adds.iter().any(|existing| existing == trimmed) {
+            normalized_adds.push(trimmed.to_string());
+        }
+    }
+
+    let remove_set: HashSet<String> = removes
+        .iter()
+        .map(|tag| tag.trim().to_string())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+
+    let mut unique_ids = Vec::new();
+    for id in skill_ids {
+        if !unique_ids.iter().any(|existing| existing == id) {
+            unique_ids.push(id.clone());
+        }
+    }
+
+    if unique_ids.is_empty() || (normalized_adds.is_empty() && remove_set.is_empty()) {
+        return Ok(0);
+    }
+
+    sync_metadata::with_repo_lock("batch edit skill tags", || {
+        let mut updated = 0usize;
+        for skill_id in &unique_ids {
+            if store.get_skill_by_id(skill_id)?.is_none() {
+                return Err(anyhow::anyhow!("Skill not found: {skill_id}"));
+            }
+            let current = store.get_tags_for_skill(skill_id)?;
+            let mut next: Vec<String> = current
+                .iter()
+                .filter(|tag| !remove_set.contains(*tag))
+                .cloned()
+                .collect();
+            for tag in &normalized_adds {
+                if !next.iter().any(|existing| existing == tag) {
+                    next.push(tag.clone());
+                }
+            }
+            if next != current {
+                store.set_tags_for_skill(skill_id, &next)?;
+                updated += 1;
+            }
+        }
+        if updated > 0 {
+            sync_metadata::write_all_from_db_unlocked(store)?;
+        }
+        Ok(updated)
+    })
+    .map_err(AppError::db)
+}
+
 #[tauri::command]
 pub async fn get_all_tags(store: State<'_, Arc<SkillStore>>) -> Result<Vec<String>, AppError> {
     let store = store.inner().clone();
@@ -6663,5 +6744,49 @@ mod tests {
             .get_tags_for_skill(&s3.installed_skill_ids[0])
             .unwrap()
             .contains(&"extra".to_string()));
+    }
+
+    #[test]
+    fn batch_edit_skill_tags_updates_once_and_persists_across_reindex() {
+        let repo = test_repo();
+        let d1 = write_skill_dir("s1");
+        let d2 = write_skill_dir("s2");
+        repo.store.insert_skill(&sample_skill("s1", "s1", &d1)).unwrap();
+        repo.store.insert_skill(&sample_skill("s2", "s2", &d2)).unwrap();
+        repo.store
+            .set_tags_for_skill("s1", &["keep".to_string(), "drop".to_string()])
+            .unwrap();
+        repo.store
+            .set_tags_for_skill("s2", &["drop".to_string()])
+            .unwrap();
+
+        let updated = batch_edit_skill_tags_internal(
+            &repo.store,
+            &["s1".to_string(), "s2".to_string(), "s1".to_string()],
+            &["added".to_string(), "keep".to_string()],
+            &["drop".to_string()],
+        )
+        .unwrap();
+        assert_eq!(updated, 2);
+        assert_eq!(
+            repo.store.get_tags_for_skill("s1").unwrap(),
+            vec!["added".to_string(), "keep".to_string()]
+        );
+        assert_eq!(
+            repo.store.get_tags_for_skill("s2").unwrap(),
+            vec!["added".to_string(), "keep".to_string()]
+        );
+
+        let fresh_db = repo._tmp.path().join("reindexed-tags.db");
+        let fresh_store = SkillStore::new(&fresh_db).unwrap();
+        sync_metadata::reindex_from_metadata(&fresh_store).unwrap();
+        assert_eq!(
+            fresh_store.get_tags_for_skill("s1").unwrap(),
+            vec!["added".to_string(), "keep".to_string()]
+        );
+        assert_eq!(
+            fresh_store.get_tags_for_skill("s2").unwrap(),
+            vec!["added".to_string(), "keep".to_string()]
+        );
     }
 }

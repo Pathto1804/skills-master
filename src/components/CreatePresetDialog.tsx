@@ -6,18 +6,33 @@ import { PRESET_ICON_OPTIONS } from "../lib/presetIcons";
 
 interface Props {
   open: boolean;
+  initialName?: string;
+  subtitle?: string;
   onClose: () => void;
   onCreate: (name: string, description?: string, icon?: string) => Promise<void>;
 }
 
-export function CreatePresetDialog({ open, onClose, onCreate }: Props) {
+export function CreatePresetDialog(props: Props) {
+  if (!props.open) return null;
+  return (
+    <CreatePresetDialogBody
+      key={`${props.initialName ?? ""}:${props.subtitle ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function CreatePresetDialogBody({
+  initialName = "",
+  subtitle,
+  onClose,
+  onCreate,
+}: Props) {
   const { t } = useTranslation();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
   const [icon, setIcon] = useState(PRESET_ICON_OPTIONS[0].key);
   const [loading, setLoading] = useState(false);
-
-  if (!open) return null;
 
   const handleCreate = async () => {
     if (!name.trim()) return;
@@ -39,8 +54,13 @@ export function CreatePresetDialog({ open, onClose, onCreate }: Props) {
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
       <div className="relative bg-surface border border-border rounded-xl w-full max-w-[400px] p-5 shadow-2xl">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-[13px] font-semibold text-primary">{t("preset.create")}</h2>
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h2 className="text-[13px] font-semibold text-primary">{t("preset.create")}</h2>
+            {subtitle && (
+              <p className="mt-0.5 text-[12px] text-muted">{subtitle}</p>
+            )}
+          </div>
           <button onClick={onClose} className="text-muted hover:text-secondary p-1 rounded-md transition-colors outline-none">
             <X className="w-4 h-4" />
           </button>

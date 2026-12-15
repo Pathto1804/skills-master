@@ -473,6 +473,21 @@ export interface BatchImportResult {
 export const batchImportFolder = (folderPath: string) =>
   invoke<BatchImportResult>("batch_import_folder", { folderPath });
 
+export interface BatchEditSkillTagsResult {
+  updated: number;
+}
+
+export const batchEditSkillTags = (
+  skillIds: string[],
+  adds: string[],
+  removes: string[]
+) =>
+  invoke<BatchEditSkillTagsResult>("batch_edit_skill_tags", {
+    skillIds,
+    adds,
+    removes,
+  });
+
 export const getAllTags = () => invoke<string[]>("get_all_tags");
 
 export const setSkillTags = (skillId: string, tags: string[]) =>
@@ -890,6 +905,13 @@ export const addSkillToPreset = (skillId: string, presetId: string) =>
 
 export const removeSkillFromPreset = (skillId: string, presetId: string) =>
   invoke<void>("remove_skill_from_preset", { skillId, presetId });
+
+export const setPresetSkillsBatch = (
+  presetId: string,
+  skillIds: string[],
+  add: boolean
+) =>
+  invoke<void>("set_preset_skills_batch", { presetId, skillIds, add });
 
 export const reorderPresets = (ids: string[]) =>
   invoke<void>("reorder_presets", { ids });

@@ -407,7 +407,21 @@
       "skillssh": "skills.sh",
       "website": "Website"
     },
+    "groupByNone": "No grouping",
     "groupBySource": "Group by source",
+    "groupByTag": "Group by tag",
+    "groupHeader": {
+      "selectGroup": "Select {{count}} skill(s) in {{name}}",
+      "presetFillAll": "Add {{count}} remaining skill(s) to {{preset}}",
+      "presetRemoveAll": "Remove {{count}} skill(s) from {{preset}}",
+      "actions": "Group actions for {{name}}",
+      "syncToAgents": "Sync group to agents ({{count}})",
+      "editTags": "Edit tags for group ({{count}})",
+      "saveAsPreset": "Save group as new Preset ({{count}})",
+      "saveAsPresetSubtitle": "Includes {{count}} visible skill(s) from this group",
+      "savedAsPreset": "Created Preset \"{{name}}\" with {{count}} skill(s)",
+      "updateGroup": "Update group ({{count}})"
+    },
     "sourcePicker": {
       "label": "Source",
       "clear": "Clear source filter",

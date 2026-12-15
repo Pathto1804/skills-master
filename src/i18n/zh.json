@@ -407,7 +407,21 @@
       "skillssh": "skills.sh",
       "website": "网站"
     },
+    "groupByNone": "不分组",
     "groupBySource": "按来源分组",
+    "groupByTag": "按标签分组",
+    "groupHeader": {
+      "selectGroup": "选择「{{name}}」中的 {{count}} 个技能",
+      "presetFillAll": "将剩余 {{count}} 个技能补全加入 {{preset}}",
+      "presetRemoveAll": "从 {{preset}} 移除该组 {{count}} 个技能",
+      "actions": "「{{name}}」分组操作",
+      "syncToAgents": "同步整组到 Agents ({{count}})",
+      "editTags": "整组编辑标签 ({{count}})",
+      "saveAsPreset": "另存为新 Preset ({{count}})",
+      "saveAsPresetSubtitle": "将加入本组当前可见的 {{count}} 个技能",
+      "savedAsPreset": "已创建 Preset「{{name}}」并加入 {{count}} 个技能",
+      "updateGroup": "批量更新该组 ({{count}})"
+    },
     "sourcePicker": {
       "label": "来源",
       "clear": "清除来源筛选",
