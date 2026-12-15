@@ -45,13 +45,13 @@ Skills Master 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构�
      - `cli_bridge::ensure_bridge`：将随包 `skills-master-cli` 复制到 `~/.skills-master/bin/`，验证 `--version` 后写入 `.version` 校验文件。
      - `merge::recover_on_startup`：恢复中断的三方对象合并状态。
      - `migrate_embedded_credentials`：将备份远端 URL 中嵌入的凭据迁移至 OS Keychain。
-   - 按配置创建系统托盘（支持预设快捷切换、更新检查、打开目录、退出），并注册 `CloseRequested` 拦截（交由前端决策隐藏到托盘或退出）。
+   - 按配置创建系统托盘（支持预设快捷切换——移除时跳过被其他完全激活 Preset 保护的共享技能、更新检查、打开目录、退出），并注册 `CloseRequested` 拦截（交由前端决策隐藏到托盘或退出）。
    - 启动长驻后台服务：`file_watcher::start_file_watcher`、`skill_auto_updater::start`、`auto_backup::start`。
    - 恢复窗口位置/大小并显示主窗口。
 
 ## 3. 前端启动与事件联动（`src/context/AppContext.tsx`）
 
-1. 初始化并行拉取 `presets`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）；Preset 浏览上下文由路由参数 `/presets/:presetId` 驱动，全局状态不再维护 `viewedPreset` 与隐式 `activePreset`。
+1. 初始化并行拉取 `presets`、`tools`（按 SQLite `tool_order` 排序，并通过 `reorderTools` 写回同一真相源）、`managedSkills`、`projects`，并在加载就绪及工具/技能变化后异步刷新共享 `agentDiskCounts`（供侧边栏与全局工作区共用），应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）；Preset 浏览上下文由路由参数 `/presets/:presetId` 驱动，全局状态不再维护 `viewedPreset` 与隐式 `activePreset`。
 2. 订阅后端 Tauri 事件：
    - `app-files-changed`：经 500ms 防抖后全量刷新 `refreshAppData()`。
    - `skills-auto-updated`：刷新 `managedSkills` 并更新可用更新提示 Toast。

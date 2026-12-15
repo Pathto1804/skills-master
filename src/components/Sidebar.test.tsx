@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   closeSkillDetail: vi.fn(),
   refreshPresets: vi.fn(async () => {}),
   refreshManagedSkills: vi.fn(async () => {}),
+  reorderTools: vi.fn(async () => {}),
   pathname: "/my-skills",
 }));
 
@@ -45,6 +46,8 @@ const appContextValue = {
   refreshProjects: vi.fn(),
   tools: emptyTools,
   managedSkills: emptySkills,
+  agentDiskCounts: {} as Record<string, number>,
+  reorderTools: mocks.reorderTools,
   appUpdate: null,
 };
 
@@ -135,5 +138,37 @@ describe("Sidebar preset routing and mutual exclusion", () => {
     });
     expect(mocks.invoke).toHaveBeenCalledWith("delete_preset", { id: "p1" });
     expect(mocks.navigate).toHaveBeenCalledWith("/my-skills");
+  });
+
+  it("displays agentDiskCounts over managed target counts and reads tool order from AppContext instead of localStorage", () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem");
+    appContextValue.tools = [
+      {
+        key: "codex",
+        display_name: "Codex",
+        installed: true,
+        skills_dir: "/tmp/codex",
+        enabled: true,
+        is_custom: false,
+        has_path_override: false,
+        project_relative_skills_dir: null,
+        has_project_path_override: false,
+        category: "coding",
+        icon: null,
+      },
+    ] as never;
+    appContextValue.agentDiskCounts = { codex: 7 };
+
+    const node = mount(<Sidebar />);
+    const codexBtn = Array.from(node.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Codex")
+    )!;
+    expect(codexBtn.textContent).toContain("7");
+    expect(getItemSpy).not.toHaveBeenCalledWith("skills-master:tool-order");
+    expect(getItemSpy).not.toHaveBeenCalledWith("skills-master:lobster-tool-order");
+
+    appContextValue.tools = emptyTools;
+    appContextValue.agentDiskCounts = {};
+    getItemSpy.mockRestore();
   });
 });

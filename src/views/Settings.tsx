@@ -156,7 +156,7 @@ export function Settings() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { tools, managedSkills, refreshTools, refreshManagedSkills, openHelp, appUpdate, refreshAppUpdate } = useApp();
+  const { tools, managedSkills, refreshTools, refreshManagedSkills, reorderTools, openHelp, appUpdate, refreshAppUpdate } = useApp();
   const [togglingTools, setTogglingTools] = useState<Set<string>>(new Set());
   const { theme, setTheme } = useThemeContext();
   const [syncMode, setSyncMode] = useState("symlink");
@@ -918,13 +918,17 @@ export function Settings() {
       );
 
       try {
-        await api.setToolOrder(newFullOrder);
-        await refreshTools();
+        if (reorderTools) {
+          await reorderTools(newFullOrder);
+        } else {
+          await api.setToolOrder(newFullOrder);
+          await refreshTools();
+        }
       } catch (e) {
         toast.error(getErrorMessage(e, t("common.error")));
       }
     },
-    [tools, refreshTools, t]
+    [tools, refreshTools, reorderTools, t]
   );
   const displayedRepoPath = centralRepoPath
     ? compactHomePath(centralRepoPath)

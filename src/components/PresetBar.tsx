@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cn } from "../utils";
 import { computePresetStatus, type PresetStatusMode } from "../lib/presetStatus";
+import { formatProtectedSkillSummary, planProtectedPresetUndeploy } from "../lib/presetOverlap";
 import { getPresetIconOption } from "../lib/presetIcons";
 import type { ManagedSkill, Preset } from "../lib/tauri";
 import { getErrorMessage } from "../lib/error";
@@ -86,24 +87,45 @@ export function PresetBar({
   }, [agentKeys, existsInWorkspace, managedSkills, onAddSkill, onComplete, t]);
 
   const handleDeactivate = useCallback(async (preset: Preset) => {
-    const pairs = managedSkills
-      .filter((s) => s.preset_ids.includes(preset.id))
-      .flatMap((skill) =>
-        agentKeys
-          .filter((agentKey) => existsInWorkspace(skill, agentKey))
-          .map((agentKey) => ({ skill, agentKey }))
+    const plan = planProtectedPresetUndeploy({
+      preset,
+      presets,
+      managedSkills,
+      agentKeys,
+      existsInWorkspace,
+      statusMode,
+    });
+    if (plan.removable.length === 0 && plan.preservedSkills.length > 0) {
+      const { skillsText, presetsText } = formatProtectedSkillSummary(plan.preservedSkills);
+      toast.info(
+        t("presetActions.allProtectedToast", {
+          skills: skillsText,
+          presets: presetsText,
+        })
       );
+      return;
+    }
     // Busy before asking, so a second click cannot start another removal.
     setLoadingKey(`${preset.id}-remove`);
     try {
-      if (confirmRemove && !(await confirmRemove(pairs))) return;
+      if (confirmRemove && !(await confirmRemove(plan.removable))) return;
       let removed = 0, failed = 0;
       const failures: string[] = [];
-      for (const { skill, agentKey } of pairs) {
+      for (const { skill, agentKey } of plan.removable) {
         try { await onRemoveSkill(skill, agentKey); removed++; }
         catch (e) { failed++; failures.push(getErrorMessage(e, t("common.error"))); }
       }
-      if (removed > 0) {
+      if (removed > 0 && plan.preservedSkills.length > 0) {
+        const { skillsText, presetsText } = formatProtectedSkillSummary(plan.preservedSkills);
+        toast.success(
+          t("presetActions.removedWithProtectedToast", {
+            removed,
+            kept: plan.preservedSkills.length,
+            skills: skillsText,
+            presets: presetsText,
+          })
+        );
+      } else if (removed > 0) {
         toast.success(t("presetActions.removedToast", { removed }));
       } else if (failed === 0) {
         toast.info(t("presetActions.nothingToRemove"));
@@ -121,7 +143,7 @@ export function PresetBar({
     } finally {
       setLoadingKey(null);
     }
-  }, [agentKeys, confirmRemove, existsInWorkspace, managedSkills, onComplete, onRemoveSkill, t]);
+  }, [agentKeys, confirmRemove, existsInWorkspace, managedSkills, onComplete, onRemoveSkill, presets, statusMode, t]);
 
   if (visiblePresets.length === 0) return null;
 

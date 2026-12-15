@@ -3,6 +3,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
+  Layers,
   RotateCcw,
   Share2,
   Square,
@@ -26,6 +27,7 @@ interface Props {
   selectedIds: ReadonlySet<string>;
   onToggleGroupSelect: (skillIds: string[], select: boolean) => void;
   onSyncGroupToAgents: (skills: ManagedSkill[]) => void;
+  onManageGroupPresets?: (skills: ManagedSkill[]) => void;
   onEditGroupTags: (skills: ManagedSkill[]) => void;
   onSaveGroupAsPreset: (suggestedName: string, skills: ManagedSkill[]) => void;
   refreshableSkills?: ManagedSkill[];
@@ -44,6 +46,7 @@ export function SkillGroupHeader({
   selectedIds,
   onToggleGroupSelect,
   onSyncGroupToAgents,
+  onManageGroupPresets,
   onEditGroupTags,
   onSaveGroupAsPreset,
   refreshableSkills = [],
@@ -85,6 +88,17 @@ export function SkillGroupHeader({
       disabled: total === 0,
       onSelect: () => onSyncGroupToAgents(uniqueSkills),
     },
+    ...(onManageGroupPresets
+      ? [
+          {
+            key: "manage-presets",
+            label: t("mySkills.groupHeader.managePresets", { count: total }),
+            icon: <Layers className="h-3.5 w-3.5" />,
+            disabled: total === 0,
+            onSelect: () => onManageGroupPresets(uniqueSkills),
+          },
+        ]
+      : []),
     {
       key: "tags",
       label: t("mySkills.groupHeader.editTags", { count: total }),

@@ -36,7 +36,8 @@ import { SkillDetailPanel } from "../components/SkillDetailPanel";
 import { LegacyMigrationBanner } from "../components/LegacyMigrationBanner";
 import { MultiSelectToolbar } from "../components/MultiSelectToolbar";
 import { BatchTagDialog } from "../components/BatchTagDialog";
-import { BatchSyncAgentDialog } from "../components/BatchSyncAgentDialog";
+import { BatchPresetDialog } from "../components/BatchPresetDialog";
+import { BatchSyncAgentDialog, type BatchSyncAgentMode } from "../components/BatchSyncAgentDialog";
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { SyncDots } from "../components/SyncDots";
@@ -129,8 +130,10 @@ export function MySkills() {
   const [search, setSearch] = useState("");
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
+  const [batchPresetDialogOpen, setBatchPresetDialogOpen] = useState(false);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
   const [groupSyncSkills, setGroupSyncSkills] = useState<ManagedSkill[] | null>(null);
+  const [groupPresetSkills, setGroupPresetSkills] = useState<ManagedSkill[] | null>(null);
   const [groupTagSkills, setGroupTagSkills] = useState<ManagedSkill[] | null>(null);
   const [saveGroupPreset, setSaveGroupPreset] = useState<{
     initialName: string;
@@ -617,28 +620,73 @@ export function MySkills() {
     }
   };
 
+  const handleApplyPresetsForSkills = async (
+    targetSkills: ManagedSkill[],
+    adds: string[],
+    removes: string[],
+    createNames: string[]
+  ) => {
+    const ids = Array.from(new Set(targetSkills.map((s) => s.id)));
+    if (ids.length === 0) return;
+    try {
+      let changedGroups = 0;
+      for (const presetId of adds) {
+        await api.setPresetSkillsBatch(presetId, ids, true);
+        changedGroups += 1;
+      }
+      for (const presetId of removes) {
+        await api.setPresetSkillsBatch(presetId, ids, false);
+        changedGroups += 1;
+      }
+      for (const name of createNames) {
+        const created = await api.createPreset(name);
+        await api.setPresetSkillsBatch(created.id, ids, true);
+        changedGroups += 1;
+      }
+      if (changedGroups > 0) {
+        toast.success(t("mySkills.batchPresetsUpdated", { count: ids.length }));
+      }
+      await Promise.all([refreshManagedSkills(), refreshPresets()]);
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+      await Promise.all([refreshManagedSkills(), refreshPresets()]);
+    }
+  };
+
   const handleSyncAgentsForSkills = async (
     targetSkills: ManagedSkill[],
-    agentKeys: string[]
+    agentKeys: string[],
+    mode: BatchSyncAgentMode
   ) => {
-    let synced = 0;
+    let changed = 0;
     let failed = 0;
     for (const skill of targetSkills) {
       for (const agentKey of agentKeys) {
-        if (skill.targets.some((target) => target.tool === agentKey)) continue;
+        const isDeployed = skill.targets.some((target) => target.tool === agentKey);
+        if (mode === "deploy" && isDeployed) continue;
+        if (mode === "undeploy" && !isDeployed) continue;
         try {
-          await api.syncSkillToTool(skill.id, agentKey);
-          synced++;
+          if (mode === "deploy") await api.syncSkillToTool(skill.id, agentKey);
+          else await api.unsyncSkillFromTool(skill.id, agentKey);
+          changed++;
         } catch {
           failed++;
         }
       }
     }
-    if (synced > 0) {
-      toast.success(t("mySkills.batchSynced", { count: synced }));
+    if (changed > 0) {
+      toast.success(
+        mode === "deploy"
+          ? t("mySkills.batchSynced", { count: changed })
+          : t("mySkills.batchUndeployed", { count: changed })
+      );
     }
     if (failed > 0) {
-      toast.error(t("mySkills.batchSyncFailed", { count: failed }));
+      toast.error(
+        mode === "deploy"
+          ? t("mySkills.batchSyncFailed", { count: failed })
+          : t("mySkills.batchUndeployFailed", { count: failed })
+      );
     }
     await Promise.all([refreshManagedSkills(), refreshTools()]);
   };
@@ -1142,6 +1190,12 @@ export function MySkills() {
               onSelect: () => setBatchSyncDialogOpen(true),
             },
             {
+              key: "presets",
+              label: t("mySkills.batchManagePresets", { count: selectedIds.size }),
+              icon: <Layers className="h-3.5 w-3.5" />,
+              onSelect: () => setBatchPresetDialogOpen(true),
+            },
+            {
               key: "tags",
               label: t("mySkills.batchEditTags", { count: selectedIds.size }),
               icon: <Tag className="h-3.5 w-3.5" />,
@@ -1224,6 +1278,7 @@ export function MySkills() {
                   selectedIds={selectedIds}
                   onToggleGroupSelect={(ids, select) => selectMany(ids, select)}
                   onSyncGroupToAgents={(groupSkills) => setGroupSyncSkills(groupSkills)}
+                  onManageGroupPresets={(groupSkills) => setGroupPresetSkills(groupSkills)}
                   onEditGroupTags={(groupSkills) => setGroupTagSkills(groupSkills)}
                   onSaveGroupAsPreset={(suggestedName, groupSkills) =>
                     setSaveGroupPreset({
@@ -1723,6 +1778,24 @@ export function MySkills() {
         }
       />
 
+      <BatchPresetDialog
+        open={batchPresetDialogOpen || groupPresetSkills !== null}
+        skills={groupPresetSkills ?? skills.filter((s) => selectedIds.has(s.id))}
+        presets={presets}
+        onClose={() => {
+          setBatchPresetDialogOpen(false);
+          setGroupPresetSkills(null);
+        }}
+        onApply={(adds, removes, createNames) =>
+          handleApplyPresetsForSkills(
+            groupPresetSkills ?? skills.filter((s) => selectedIds.has(s.id)),
+            adds,
+            removes,
+            createNames
+          )
+        }
+      />
+
       <BatchSyncAgentDialog
         open={batchSyncDialogOpen || groupSyncSkills !== null}
         skills={groupSyncSkills ?? skills.filter((s) => selectedIds.has(s.id))}
@@ -1731,10 +1804,11 @@ export function MySkills() {
           setBatchSyncDialogOpen(false);
           setGroupSyncSkills(null);
         }}
-        onApply={(agentKeys) =>
+        onApply={(agentKeys, mode) =>
           handleSyncAgentsForSkills(
             groupSyncSkills ?? skills.filter((s) => selectedIds.has(s.id)),
-            agentKeys
+            agentKeys,
+            mode
           )
         }
       />

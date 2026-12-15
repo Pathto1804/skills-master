@@ -437,6 +437,88 @@ pub(crate) fn schedule_tray_refresh(app: &tauri::AppHandle) {
     });
 }
 
+/// Collect the skills in `preset_id` that are safe to remove from
+/// `tool_keys`: any skill belonging to another Preset that is currently fully
+/// active (`Active`) on `tool_keys` is protected and skipped.
+fn plan_tray_preset_removal_skills(
+    store: &core::skill_store::SkillStore,
+    preset_id: &str,
+    tool_keys: &[String],
+) -> Result<Vec<String>, String> {
+    let skill_ids = store
+        .get_skill_ids_for_scenario(preset_id)
+        .map_err(|e| e.to_string())?;
+    if skill_ids.is_empty() || tool_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tool_set: HashSet<&str> = tool_keys.iter().map(String::as_str).collect();
+    let synced_pairs: HashSet<(String, String)> = store
+        .get_all_targets()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|target| tool_set.contains(target.tool.as_str()))
+        .map(|target| (target.skill_id, target.tool))
+        .collect();
+
+    let mut protected_skills = HashSet::new();
+    for other in store.get_all_scenarios().unwrap_or_default() {
+        if other.id == preset_id {
+            continue;
+        }
+        let other_skills = store.get_skill_ids_for_scenario(&other.id).unwrap_or_default();
+        if other_skills.is_empty() {
+            continue;
+        }
+        let other_fully_active = other_skills.iter().all(|sid| {
+            tool_keys
+                .iter()
+                .all(|tk| synced_pairs.contains(&(sid.clone(), tk.clone())))
+        });
+        if other_fully_active {
+            protected_skills.extend(other_skills);
+        }
+    }
+
+    Ok(skill_ids
+        .into_iter()
+        .filter(|sid| !protected_skills.contains(sid))
+        .collect())
+}
+
+fn execute_tray_preset_apply(
+    store: &core::skill_store::SkillStore,
+    preset_id: &str,
+    mode: core::scenario_service::BatchApplyMode,
+) -> Result<bool, String> {
+    core::scenario_service::ensure_scenario_exists(store, preset_id)
+        .map_err(|e| e.to_string())?;
+    let tool_keys: Vec<String> = core::tool_adapters::enabled_installed_adapters(store)
+        .into_iter()
+        .filter(|adapter| matches!(adapter.category, core::tool_adapters::ToolCategory::Coding))
+        .map(|adapter| adapter.key)
+        .collect();
+    if tool_keys.is_empty() {
+        return Ok(false);
+    }
+
+    let skill_ids = match mode {
+        core::scenario_service::BatchApplyMode::Add => store
+            .get_skill_ids_for_scenario(preset_id)
+            .map_err(|e| e.to_string())?,
+        core::scenario_service::BatchApplyMode::Remove => {
+            plan_tray_preset_removal_skills(store, preset_id, &tool_keys)?
+        }
+    };
+    if skill_ids.is_empty() {
+        return Ok(false);
+    }
+
+    core::scenario_service::apply_skills_to_tools(store, &skill_ids, &tool_keys, mode)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 fn apply_preset_from_tray<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     preset_id: &str,
@@ -469,33 +551,7 @@ fn apply_preset_from_tray<R: tauri::Runtime>(
                     return Ok(false);
                 }
             };
-            core::scenario_service::ensure_scenario_exists(&store_for_task, &preset_id_for_task)
-                .map_err(|e| e.to_string())?;
-            let skill_ids = store_for_task
-                .get_skill_ids_for_scenario(&preset_id_for_task)
-                .map_err(|e| e.to_string())?;
-            if skill_ids.is_empty() {
-                return Ok(false);
-            }
-            let tool_keys: Vec<String> =
-                core::tool_adapters::enabled_installed_adapters(&store_for_task)
-                    .into_iter()
-                    .filter(|adapter| {
-                        matches!(adapter.category, core::tool_adapters::ToolCategory::Coding)
-                    })
-                    .map(|adapter| adapter.key)
-                    .collect();
-            if tool_keys.is_empty() {
-                return Ok(false);
-            }
-            core::scenario_service::apply_skills_to_tools(
-                &store_for_task,
-                &skill_ids,
-                &tool_keys,
-                mode,
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(true)
+            execute_tray_preset_apply(&store_for_task, &preset_id_for_task, mode)
         })
         .await;
 
@@ -1161,4 +1217,185 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::*;
+    use crate::core::skill_store::{ScenarioRecord, SkillRecord, SkillStore};
+    use crate::core::tool_adapters::{CustomToolDef, ToolCategory};
+    use crate::core::tool_service;
+    use std::fs;
+    use std::path::Path;
+    use tempfile::tempdir;
+
+    fn sample_skill(id: &str, central_path: &Path) -> SkillRecord {
+        SkillRecord {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: None,
+            source_type: "local".to_string(),
+            source_ref: None,
+            source_ref_resolved: None,
+            source_subpath: None,
+            source_branch: None,
+            source_revision: None,
+            remote_revision: None,
+            central_path: central_path.to_string_lossy().to_string(),
+            content_hash: None,
+            enabled: true,
+            created_at: 0,
+            updated_at: 0,
+            status: "ok".to_string(),
+            update_status: "local_only".to_string(),
+            last_checked_at: None,
+            last_check_error: None,
+        }
+    }
+
+    fn sample_scenario(id: &str, name: &str) -> ScenarioRecord {
+        ScenarioRecord {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: None,
+            icon: None,
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    fn setup_tray_fixture() -> (tempfile::TempDir, SkillStore, std::path::PathBuf) {
+        let tmp = tempdir().unwrap();
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+        let central = tmp.path().join("central");
+        let agent_dir = tmp.path().join("coding-agent");
+        fs::create_dir_all(&central).unwrap();
+        fs::create_dir_all(&agent_dir).unwrap();
+        let disabled: Vec<String> = core::tool_adapters::all_tool_adapters(&store)
+            .into_iter()
+            .map(|adapter| adapter.key)
+            .collect();
+        tool_service::set_disabled_tools(&store, &disabled).unwrap();
+        tool_service::set_custom_tools(
+            &store,
+            &[CustomToolDef {
+                key: "custom_coding".to_string(),
+                display_name: "Custom Coding".to_string(),
+                skills_dir: agent_dir.to_string_lossy().to_string(),
+                project_relative_skills_dir: None,
+                category: ToolCategory::Coding,
+                icon: None,
+            }],
+        )
+        .unwrap();
+        store.set_setting("sync_mode", "copy").unwrap();
+
+        for sid in ["git-commit", "tdd", "ui"] {
+            let dir = central.join(sid);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\nname: {sid}\n---\n")).unwrap();
+            store.insert_skill(&sample_skill(sid, &dir)).unwrap();
+        }
+        store
+            .insert_scenario(&sample_scenario("preset-a", "Preset A"))
+            .unwrap();
+        store
+            .insert_scenario(&sample_scenario("preset-b", "Preset B"))
+            .unwrap();
+        store.add_skill_to_scenario("preset-a", "git-commit").unwrap();
+        store.add_skill_to_scenario("preset-a", "tdd").unwrap();
+        store.add_skill_to_scenario("preset-b", "tdd").unwrap();
+        store.add_skill_to_scenario("preset-b", "ui").unwrap();
+
+        (tmp, store, agent_dir)
+    }
+
+    #[test]
+    fn tray_remove_keeps_shared_skill_when_other_preset_is_active_and_keeps_it_active() {
+        let (_tmp, store, agent_dir) = setup_tray_fixture();
+
+        assert!(execute_tray_preset_apply(
+            &store,
+            "preset-a",
+            core::scenario_service::BatchApplyMode::Add
+        )
+        .unwrap());
+        assert!(execute_tray_preset_apply(
+            &store,
+            "preset-b",
+            core::scenario_service::BatchApplyMode::Add
+        )
+        .unwrap());
+
+        let before = collect_tray_menu_data(&store);
+        assert_eq!(before.presets[0].status(), TrayPresetStatus::Active);
+        assert_eq!(before.presets[1].status(), TrayPresetStatus::Active);
+
+        assert!(execute_tray_preset_apply(
+            &store,
+            "preset-a",
+            core::scenario_service::BatchApplyMode::Remove
+        )
+        .unwrap());
+
+        assert!(!agent_dir.join("git-commit").exists(), "unique skill removed");
+        assert!(agent_dir.join("tdd").exists(), "shared skill kept for active Preset B");
+        assert!(agent_dir.join("ui").exists(), "Preset B unique skill untouched");
+
+        let after = collect_tray_menu_data(&store);
+        let b_entry = after.presets.iter().find(|p| p.id == "preset-b").unwrap();
+        assert_eq!(b_entry.status(), TrayPresetStatus::Active);
+    }
+
+    #[test]
+    fn tray_remove_does_not_protect_shared_skill_when_other_preset_is_only_partial() {
+        let (_tmp, store, agent_dir) = setup_tray_fixture();
+
+        execute_tray_preset_apply(
+            &store,
+            "preset-a",
+            core::scenario_service::BatchApplyMode::Add,
+        )
+        .unwrap();
+        let before = collect_tray_menu_data(&store);
+        let b_entry = before.presets.iter().find(|p| p.id == "preset-b").unwrap();
+        assert_eq!(b_entry.status(), TrayPresetStatus::Partial);
+
+        execute_tray_preset_apply(
+            &store,
+            "preset-a",
+            core::scenario_service::BatchApplyMode::Remove,
+        )
+        .unwrap();
+
+        assert!(!agent_dir.join("git-commit").exists());
+        assert!(!agent_dir.join("tdd").exists(), "partial Preset B must not protect tdd");
+    }
+
+    #[test]
+    fn tray_remove_skips_disk_work_when_every_skill_is_protected() {
+        let (_tmp, store, agent_dir) = setup_tray_fixture();
+        // Preset C is a strict subset of active Preset B.
+        store
+            .insert_scenario(&sample_scenario("preset-c", "Preset C"))
+            .unwrap();
+        store.add_skill_to_scenario("preset-c", "tdd").unwrap();
+
+        execute_tray_preset_apply(
+            &store,
+            "preset-b",
+            core::scenario_service::BatchApplyMode::Add,
+        )
+        .unwrap();
+
+        let ran = execute_tray_preset_apply(
+            &store,
+            "preset-c",
+            core::scenario_service::BatchApplyMode::Remove,
+        )
+        .unwrap();
+        assert!(!ran, "all skills protected -> skip disk writes and event emission");
+        assert!(agent_dir.join("tdd").exists());
+    }
 }

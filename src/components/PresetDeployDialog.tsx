@@ -3,6 +3,8 @@ import { Share2, Square, SquareCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cn } from "../utils";
+import { useOptionalApp } from "../context/AppContext";
+import { formatProtectedSkillSummary, planProtectedPresetUndeploy } from "../lib/presetOverlap";
 import * as api from "../lib/tauri";
 import type { ManagedSkill, Preset, ToolInfo } from "../lib/tauri";
 import { getErrorMessage } from "../lib/error";
@@ -13,6 +15,8 @@ interface Props {
   preset: Preset;
   skills: ManagedSkill[];
   tools: ToolInfo[];
+  allManagedSkills?: ManagedSkill[];
+  allPresets?: Preset[];
   onClose: () => void;
   onComplete: () => Promise<void>;
 }
@@ -26,10 +30,18 @@ function PresetDeployDialogBody({
   preset,
   skills,
   tools,
+  allManagedSkills: allManagedSkillsProp,
+  allPresets: allPresetsProp,
   onClose,
   onComplete,
 }: Props) {
   const { t } = useTranslation();
+  const app = useOptionalApp();
+  const allManagedSkills = allManagedSkillsProp ?? app?.managedSkills ?? skills;
+  const allPresets = useMemo(
+    () => allPresetsProp ?? app?.presets ?? [preset],
+    [allPresetsProp, app?.presets, preset]
+  );
   const enabledTools = useMemo(
     () => tools.filter((tool) => tool.installed && tool.enabled),
     [tools]
@@ -137,26 +149,57 @@ function PresetDeployDialogBody({
     }
   };
 
+  const undeployPlan = useMemo(
+    () =>
+      planProtectedPresetUndeploy({
+        preset,
+        presets: allPresets,
+        managedSkills: allManagedSkills,
+        agentKeys: Array.from(selected),
+        existsInWorkspace: (skill, agentKey) =>
+          skill.targets.some((target) => target.tool === agentKey),
+        statusMode: "agent-pair",
+      }),
+    [allManagedSkills, allPresets, preset, selected]
+  );
+
   const handleUndeploy = async () => {
     if (selected.size === 0 || deployedSelectedCount === 0 || busy) return;
+    if (undeployPlan.removable.length === 0 && undeployPlan.preservedSkills.length > 0) {
+      const { skillsText, presetsText } = formatProtectedSkillSummary(undeployPlan.preservedSkills);
+      toast.info(
+        t("presetActions.allProtectedToast", {
+          skills: skillsText,
+          presets: presetsText,
+        })
+      );
+      return;
+    }
     setBusyMode("undeploy");
     let removed = 0;
     let failed = 0;
     const failures: string[] = [];
     try {
-      for (const skill of skills) {
-        for (const agentKey of selected) {
-          if (!skill.targets.some((target) => target.tool === agentKey)) continue;
-          try {
-            await api.unsyncSkillFromTool(skill.id, agentKey);
-            removed += 1;
-          } catch (e) {
-            failed += 1;
-            failures.push(getErrorMessage(e, t("common.error")));
-          }
+      for (const { skill, agentKey } of undeployPlan.removable) {
+        try {
+          await api.unsyncSkillFromTool(skill.id, agentKey);
+          removed += 1;
+        } catch (e) {
+          failed += 1;
+          failures.push(getErrorMessage(e, t("common.error")));
         }
       }
-      if (removed > 0) {
+      if (removed > 0 && undeployPlan.preservedSkills.length > 0) {
+        const { skillsText, presetsText } = formatProtectedSkillSummary(undeployPlan.preservedSkills);
+        toast.success(
+          t("presetActions.removedWithProtectedToast", {
+            removed,
+            kept: undeployPlan.preservedSkills.length,
+            skills: skillsText,
+            presets: presetsText,
+          })
+        );
+      } else if (removed > 0) {
         toast.success(
           t("presetDetail.deployDialog.undeployedToast", {
             count: removed,
@@ -292,7 +335,9 @@ function PresetDeployDialogBody({
           >
             {busyMode === "undeploy"
               ? t("common.loading")
-              : t("presetDetail.deployDialog.undeploy", { count: deployedSelectedCount })}
+              : t("presetDetail.deployDialog.undeploy", {
+                  count: undeployPlan.removable.length,
+                })}
           </button>
           <button
             type="button"
