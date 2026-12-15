@@ -37,7 +37,16 @@
 
 ---
 
+## 版本管理与更新日志 / Versioning & Changelog
+
+- **独立版本号序列**：本 Fork 已从上游 `Skills Manager`（`v1.45.0` 基线）分叉并重建独立语义化版本（SemVer），自 **`0.1.0`** 起步，不再沿用上游 `1.45.x` 编号。
+- **发布标签与更新通道**：正式发布仅使用 `main` 上的 annotated tag `vX.Y.Z`（不含预发布后缀），安装包与端内自动更新均由本仓库 [Releases](https://github.com/Pathto1804/skills-master/releases) 提供；`origin` 不保留上游 `v1.*` 标签。
+- **更新日志**：[`CHANGELOG-zh.md`](./CHANGELOG-zh.md)（中文） · [`CHANGELOG.md`](./CHANGELOG.md)（English）。`0.1.0` 之前的变更历史归属上游 `Skills Manager`。
+
+---
+
 ## Fork 记录索引 / Fork Notes
 
-- 工程架构与 Fork 变更决策记录：[`AGENTS.md`](./AGENTS.md) · [`codewiki/README.md`](./codewiki/README.md) · [`codewiki/fork-decisions.md`](./codewiki/fork-decisions.md)
+- 工程架构、版本治理与审查清单：[`AGENTS.md`](./AGENTS.md) · [`REVIEW.md`](./REVIEW.md) · [`codewiki/README.md`](./codewiki/README.md) · [`codewiki/fork-decisions.md`](./codewiki/fork-decisions.md)
+- 更新日志 / Changelog：[`CHANGELOG-zh.md`](./CHANGELOG-zh.md) · [`CHANGELOG.md`](./CHANGELOG.md)
 - 原始许可协议 / License：[`LICENSE`](./LICENSE)

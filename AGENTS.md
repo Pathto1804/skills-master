@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Repository guidance for developing and maintaining **Skills Master** (personal fork of **Skills Manager** `v1.45.0`).
+Repository guidance for developing and maintaining **Skills Master** (Fork SemVer `0.1.0+`, forked from **Skills Manager** `v1.45.0`).
 
 > **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-master`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
 
@@ -68,7 +68,7 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
 | `src-tauri/src/core/git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | System `git` discovery (`PATH` + platform install fallbacks, `CREATE_NO_WINDOW`), OS keychain + `git-askpass.sh` credential injection, system `git` skill cache fetching, and local `git2` tree checks |
 | `src-tauri/src/core/file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | Filesystem watcher with self-write mute, periodic update checker, and `~/.skills-master/bin/skills-master-cli` publishing |
 | `skills/manage-skills/SKILL.md` | Agent-facing skill documentation for driving `skills-master-cli` |
-| `scripts/` | `check-ui-spec.mjs`, `check-i18n.mjs`, `prepare-release.mjs`, `run-rust-cli.mjs` |
+| `scripts/` | `check-ui-spec.mjs`, `check-i18n.mjs`, `check-version.mjs`, `prepare-release.mjs`, `run-rust-cli.mjs` |
 | `codewiki/` | Versioned architecture, module, flow, and fork decision wiki (must stay in sync with code changes) |
 
 ---
@@ -96,8 +96,19 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
    - Canonical marker is `SKILL.md`; `skill.md` is supported for legacy compatibility. Never treat `README.md` or `CLAUDE.md` as skill markers (see `docs/skill-format-detection-spec.md`).
 7. **CLI Bridge Contract (`cli_bridge.rs`)**:
    - The app publishes the bundled `skills-master-cli` binary to `~/.skills-master/bin/` and writes `.version` last after verifying `--version` matches `CARGO_PKG_VERSION`. Never break this stamp ordering.
-8. **Release & Packaging Contract**:
-   - Version bumps must stay synchronized across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, and `CHANGELOG-zh.md` (use `npm run release:prepare -- <patch|minor|major|x.y.z>`).
+8. **Release, Versioning & Packaging Contract**:
+   - **Version Registry (Authoritative Boundaries)**:
+     | Version Surface | Current / Range | Owner | Files & Governance Rule |
+     |---|---|---|---|
+     | App & CLI Version | `0.1.0+` | Fork | Synchronized across `package.json`, `package-lock.json` (root + `packages[""]`), `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, `CHANGELOG-zh.md`, and `skills-master-cli --version` (`CARGO_PKG_VERSION`). |
+     | SQLite Schema | `LATEST_VERSION = 9` | Upstream-shared | `src-tauri/src/core/migrations.rs`. Fork must NOT increment independently; `legacy_migration.rs` rejects legacy DBs with `user_version > LATEST_VERSION` and strips `whats_new_seen_version`. |
+     | Metadata & Merge Protocol | `SCHEMA_VERSION = 1`, `APP_MIN_VERSION = "2.0.0"`, `MERGE_PROTOCOL_VERSION = 2` | Upstream-shared | `src-tauri/src/core/sync_metadata.rs`, `src-tauri/src/core/merge/protocol.rs`. Fork must NOT alter; never compare `APP_MIN_VERSION` against Fork `0.x` app versions. |
+     | Upstream Sync Baseline | `v1.45.0` | Fork-tracked | Recorded in `AGENTS.md` header and recorded as `Synced upstream Skills Manager vA.B.C` in the next Fork release's `Developer & Governance` section. |
+   - **Independent Fork SemVer (`0.1.0+`)**: Fork versioning is decoupled from upstream and starts at `0.1.0` (`MAJOR.MINOR.PATCH` only; no `-beta`/`-rc` pre-release suffixes because frontend `compareVersions` expects numeric segments; respect Windows MSI limits `255.255.65535`).
+     - In `0.x`: bump `PATCH` for bug fixes / upstream patch syncs; bump `MINOR` for new features, upstream minor/major syncs, or breaking CLI/`--json` changes; docs/CI-only changes do not cut a release.
+     - Promote to `1.0.0` only after: (1) verifying an end-to-end Release install → in-app auto-update, (2) declaring CLI `--json` stable, and (3) two consecutive green release pipeline runs. After `1.0.0`, follow standard SemVer.
+   - **5-File Sync & Gate**: Version bumps must stay synchronized across the 5 manifest/lock files plus `CHANGELOG.md` and `CHANGELOG-zh.md` (via `npm run release:prepare -- <patch|minor|major|x.y.z>` on `chore/release-vX.Y.Z`, checked by `npm run lint` and `npm run release:check -- --tag vX.Y.Z` in `.github/workflows/release.yml`).
+   - **Tag & Rollback Discipline**: Push annotated tags (`vX.Y.Z`) on `main` individually (`git push origin vX.Y.Z`, never `--tags`/`--follow-tags`). Never delete/retag or reuse a published version; if a faulty release ships, mark it pre-release and patch forward (`X.Y.(Z+1)`).
    - This fork intentionally diverges from upstream `skills-manager` naming (`productName: "skills-master"`, `identifier: "com.skillsmaster.desktop"`, binary `skills-master-cli`, `~/.skills-master`, `<config_dir>/skills-master/`, `skills-master.db`) so it installs and runs side-by-side with upstream `Skills Manager` without overwriting configs, libraries, or single-instance locks (see `[Fork-004]`). Internal protocol markers (`skills/.skills-manager/`, `refs/skills-manager/*`, `scenarios*` SQLite tables) remain unchanged for Git Backup compatibility.
    - Do not modify `CHANGELOG.md` / `CHANGELOG-zh.md` with an `[Unreleased]` section for ordinary dev commits unless preparing a release.
 
@@ -138,8 +149,11 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
 Run the checks matching what changed (mirrors `.github/workflows/frontend.yml` and `.github/workflows/test.yml`):
 
 ```bash
-# Frontend lint (ESLint + UI spec + i18n)
+# Frontend lint (ESLint + UI spec + i18n + version consistency)
 npm run lint
+
+# Strict release version & tag gate
+npm run release:check -- --tag v0.1.0
 
 # Frontend unit/component tests (Vitest)
 npm test
@@ -172,7 +186,7 @@ npm run cli -- --help
    - `origin` 必须指向个人 Fork 仓库（`https://github.com/Pathto1804/skills-master.git`），`upstream` 指向原仓库（`https://github.com/xingkongliang/skills-manager.git`）。
 2. **严禁向 `upstream` 推送或提 PR**：
    - **绝对禁止**执行 `git push upstream ...`，或任何将本地修改推送到 `xingkongliang/skills-manager` 的操作。
-   - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。
+   - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。为防止上游 `v1.*` 标签污染本地 `refs/tags/v*` 与 `origin`，维护者本机克隆已配置 `git config remote.upstream.tagopt --no-tags` 与 `git config --add remote.upstream.fetch '+refs/tags/*:refs/tags/upstream/*'`（新克隆或换机后需重新执行）。
    - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-master`（维护者本机克隆已执行 `gh repo set-default Pathto1804/skills-master` 锁定默认仓库，对应 `.git/config` 中 `remote.origin.gh-resolved = base`；新克隆或换机后需重新执行）。
 3. **禁止裸 `git push`**：
    - 推送时必须显式写出个人远端和分支名（如 `git push origin main` 或 `git push -u origin <branch>`），并先确认当前分支的 tracking remote 并非 `upstream`。
@@ -191,11 +205,12 @@ npm run cli -- --help
      - `chore/<topic>` / `docs/<topic>`：依赖、工具链、CodeWiki 或文档更新
      - `sync/upstream-<tag-or-date>`：同步上游版本专用分支（与自研改动隔离）
 3. **按风险分流的合入路径**：
-   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（macOS + Windows）与 `.github/workflows/frontend.yml` 通过后合并。
+   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（Linux + Windows；macOS 于 `main` 合并后、手动触发或PR 携带 `run-macos` 标签时运行）与 `.github/workflows/frontend.yml` 通过后合并。
    - **纯文档、纯前端小改或配置微调**（本地 `npm run lint && npm test && npm run build` 已完整覆盖）：本地验证通过后可直接合并回 `main` 并 `git push origin main`，无需走 Web PR 流程。
 4. **合并策略**：
    - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。
    - **上游同步分支（`sync/upstream-*`）**：**必须使用普通 Merge Commit（严禁 Squash / Rebase）**，以保留与 `upstream/main` 的共同祖先（merge-base），防止后续同步反复冲突。
-5. **文档同步与发版**：
+5. **上游同步冲突与发版规则**：
+   - 在 `sync/upstream-*` 分支解决合并冲突时：5 个版本文件中的 Fork 版本号字段与 `CHANGELOG.md` / `CHANGELOG-zh.md` 一律保留 Fork 侧（`--ours`）；依赖变更正常合并；`migrations.rs` 与协议常量沿用上游；合并后同步更新本文顶部上游基线，并在下一个 Fork 版本的 `Developer & Governance` 中记录 `Synced upstream Skills Manager vA.B.C`。
    - 改动须在同一分支同步更新 `codewiki/`（见 §2.2）。
-   - 仅在需要产出安装包时于 `main` 打 `v*` tag 触发 `.github/workflows/release.yml`。
+   - 发版准备统一在 `chore/release-vX.Y.Z` 分支执行 `npm run release:prepare`，手写两份 CHANGELOG 后通过 Fork 内 PR 合入 `main`，再在 `main` 打 annotated tag `vX.Y.Z` 并经用户授权推送（`git push origin vX.Y.Z`）触发 `.github/workflows/release.yml`。

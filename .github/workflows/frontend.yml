@@ -16,6 +16,10 @@ on:
       - 'tailwind.config.js'
       - 'postcss.config.js'
       - 'scripts/check-ui-spec.mjs'
+      - 'scripts/check-i18n.mjs'
+      - 'scripts/check-version.mjs'
+      - 'CHANGELOG.md'
+      - 'CHANGELOG-zh.md'
       - '.github/workflows/frontend.yml'
   pull_request:
     paths:
@@ -29,7 +33,15 @@ on:
       - 'tailwind.config.js'
       - 'postcss.config.js'
       - 'scripts/check-ui-spec.mjs'
+      - 'scripts/check-i18n.mjs'
+      - 'scripts/check-version.mjs'
+      - 'CHANGELOG.md'
+      - 'CHANGELOG-zh.md'
       - '.github/workflows/frontend.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

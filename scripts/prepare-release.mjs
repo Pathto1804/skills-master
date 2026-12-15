@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const root = process.cwd();
 const args = process.argv.slice(2);
@@ -69,18 +68,18 @@ function updateCargoPackageVersion(cargoToml, nextVersion) {
   const nextSection = cargoToml.indexOf('\n[', packageStart + '[package]'.length);
   const packageEnd = nextSection === -1 ? cargoToml.length : nextSection;
   const packageSection = cargoToml.slice(packageStart, packageEnd);
-  if (!/^version = "[^"]+"$/m.test(packageSection)) {
+  if (!/^version = "[^"]+"\r?$/m.test(packageSection)) {
     throw new Error('Missing package version in src-tauri/Cargo.toml');
   }
   const updatedSection = packageSection.replace(
-    /^version = "[^"]+"$/m,
-    `version = "${nextVersion}"`,
+    /^version = "[^"]+"\r?$/m,
+    (match) => `version = "${nextVersion}"${match.endsWith('\r') ? '\r' : ''}`,
   );
   return `${cargoToml.slice(0, packageStart)}${updatedSection}${cargoToml.slice(packageEnd)}`;
 }
 
 function updateCargoLockVersion(cargoLock, nextVersion) {
-  const packagePattern = /(\[\[package\]\]\nname = "skills-master"\nversion = ")[^"]+("\n)/;
+  const packagePattern = /(\[\[package\]\]\r?\nname = "skills-master"\r?\nversion = ")[^"]+("\r?\n)/;
   if (!packagePattern.test(cargoLock)) {
     throw new Error('Missing skills-master package entry in src-tauri/Cargo.lock');
   }
@@ -108,14 +107,6 @@ function ensureChangelogEntry(changelog, nextVersion, { zh = false } = {}) {
   }
 
   return `${changelog.slice(0, firstReleaseHeading)}${entry}${changelog.slice(firstReleaseHeading)}`;
-}
-
-// Refresh the README star-history snapshot. Best-effort: a failure here (no gh
-// auth, no network, no python3) must never block the version bump / changelog.
-function refreshStarHistory() {
-  const script = path.join(root, 'scripts', 'gen-star-history.py');
-  const res = spawnSync('python3', [script], { stdio: 'inherit' });
-  return !res.error && res.status === 0;
 }
 
 function main() {
@@ -157,8 +148,6 @@ function main() {
   fs.writeFileSync(changelogPath, nextChangelog);
   fs.writeFileSync(changelogZhPath, nextChangelogZh);
 
-  const starOk = refreshStarHistory();
-
   console.log(`Prepared release ${nextVersion}`);
   console.log('Updated:');
   console.log('- CHANGELOG.md');
@@ -168,11 +157,6 @@ function main() {
   console.log('- src-tauri/tauri.conf.json');
   console.log('- src-tauri/Cargo.toml');
   console.log('- src-tauri/Cargo.lock');
-  console.log(
-    starOk
-      ? '- assets/star-history.svg'
-      : '- assets/star-history.svg (skipped: refresh failed — run `python3 scripts/gen-star-history.py` manually)',
-  );
 }
 
 main();

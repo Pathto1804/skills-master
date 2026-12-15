@@ -109,3 +109,28 @@
 - **后果与边界**：
   - `Preset` 不支持嵌套联动；若外部仓库上游后续新增了之前未安装的技能，需用户再次预览该仓库（新增项默认勾选、已有项默认跳过）或后续按需扩展“按 Source 扫描新增技能”。
 - **影响文件**：`CONTEXT.md`、`skills/manage-skills/SKILL.md`、`src-tauri/src/{lib.rs,bin/skills-master-cli.rs,core/skill_store.rs,commands/{skills,presets}.rs}`、`src/{lib/{batchImport,skillGroups,skillRows,tauri}.ts,hooks/{useMultiSelect,useSkillViewMode}.ts,components/{AddSkillsSheet,BatchImportDialog,CreatePresetDialog,PresetPicker,SkillGroupHeader}.tsx,views/{InstallSkills,MySkills}.tsx,i18n/{en,zh}.json}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`及对应 Rust/Vitest 单测文件。
+
+---
+
+## [Fork-009] 2026-12-15 — 重建独立 SemVer 版本管理（`0.1.0` 起步）、清理上游 tag 与移除 `star-history`
+
+- **背景**：Fork 基线虽自上游 `v1.45.0` 分叉，但 `Pathto1804/skills-master` 尚无任何独立 Release，而 `origin` 上继承了上游 94 个 `v1.*` tag，且仍残留 `prepare-release.yml`（会生成空 CHANGELOG 模板并直推 `main`）与上游 `assets/star-history.svg` 生成脚本。若继续沿用 `1.45.0`，版本号既不能反映 Fork 自身演进阶段，又会在发版比较区间（`PREV_TAG`）与 tag 命名上与上游冲突。
+- **决策**：
+  1. **独立 SemVer 从 `0.1.0` 起步（无预发布后缀）**：将 5 处版本声明（`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`）重置为 `0.1.0`；仅使用 `MAJOR.MINOR.PATCH`（兼容前端 `compareVersions` 纯数字解析并满足 Windows MSI `255.255.65535` 上限），测试预发布使用 GitHub Draft Release；满足"端内自动更新闭环验证 + CLI `--json` 稳定 + 连续两次发版绿灯"三条后晋升 `1.0.0`。
+  2. **区分应用版本与共享协议版本**：数据库 `LATEST_VERSION = 9`、`sync_metadata.rs`（`SCHEMA_VERSION = 1`、`APP_MIN_VERSION = "2.0.0"`）与 `merge/protocol.rs`（`MERGE_PROTOCOL_VERSION = 2`）继续与上游共用，Fork 不独立递增，也不得将 `app_min_version` 与 Fork `0.x` 应用版本比较。
+  3. **单一手工发版链路与强校验门禁**：删除 `assets/star-history.svg`、`scripts/gen-star-history.py`、`scripts/fonts/*` 及 `.github/workflows/prepare-release.yml`（历史文档 `codewiki/specs/github-repo-rename-to-skills-master.md` 原样保留）；修复 `scripts/prepare-release.mjs` 在 Windows CRLF 下的 `Cargo.toml`/`Cargo.lock` 匹配；新增 `scripts/check-version.mjs` 接入 `npm run lint` 与 `release.yml`（`--tag` 模式校验包名、5 文件一致、tag 匹配及两份 CHANGELOG 非空），并改用 `sort -V` 在已合入 tag 中严格取前一个版本。
+  4. **重写 CHANGELOG 并单测对齐**：清空上游历史，保留 `v1.45.0` 上游基线回链，从 `[0.1.0]` 起记录 Fork 变更；同步放宽 `src/lib/changelog.test.ts` 的最小条目数断言（`> 0`）。
+  5. **清理上游 tag 与隔离上游 fetch**：删除 `origin` 与本地继承的 94 个上游 `v1.*` tag，配置 `remote.upstream.tagopt --no-tags` 与 `+refs/tags/*:refs/tags/upstream/*`（新克隆需重新配置），彻底消除与 Fork `v*` tag 的碰撞。
+  6. **旧版迁移版本兼容护栏**：在 `legacy_migration.rs` 探测与迁移阶段校验旧库 `PRAGMA user_version <= migrations::LATEST_VERSION`（超版本拒绝迁移并提示先升级 Skills Master），并在 `VACUUM INTO` 生成的暂存库中删除上游 `whats_new_seen_version` 键。
+- **影响文件**：`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`CHANGELOG-zh.md`、`src/lib/changelog.test.ts`、`scripts/{check-version.mjs,prepare-release.mjs}`、`.github/workflows/release.yml`、`src-tauri/src/core/{migrations.rs,legacy_migration.rs}`、`README.md`、`AGENTS.md`、`REVIEW.md`、`codewiki/{README,modules,data-and-sync-flows,fork-decisions}.md`（并删除 `assets/star-history.svg`、`scripts/gen-star-history.py`、`scripts/fonts/*`、`.github/workflows/prepare-release.yml`）。
+
+---
+
+## [Fork-010] 2026-12-15 — 优化 PR 阶段 CI 矩阵：分流 macOS 排队并补充并发与路径门禁
+
+- **背景**：GitHub Actions 免费层 `macos-latest`（arm64）Runner 长期存在容量排队阻塞（如 PR #7 中 Linux `3m48s`、Windows `8m34s` 已通过而 macOS 持续 `queued` 超过 12 分钟），且本 Fork 自 `[Fork-007]` 起仅发布 `Windows-x64` 与 `Linux-x64` 安装包；同时 `frontend.yml` 路径过滤遗漏了 `CHANGELOG*.md` 与 `scripts/check-{i18n,version}.mjs`。
+- **决策**：
+  1. **PR 分流 `macOS`**：将 `.github/workflows/test.yml` 的 `rust-tests` 拆分为 `windows-tests` 与 `macos-tests`（保留与 `linux-tests` 一致的作业显示名）；PR 默认仅阻断 `Linux` 与 `Windows`，`macOS` 仅在合入 `main` 后、`workflow_dispatch` 或 PR 带有 `run-macos` 标签时运行。
+  2. **PR 级并发取消**：在 `test.yml` 与 `frontend.yml` 均配置 `concurrency`（按 PR 编号或分支分组），仅在 `pull_request` 事件自动取消旧提交的在途运行，避免连续合入 `main` 时互相中断。
+  3. **补齐前端 CI 触发路径**：将 `CHANGELOG.md`、`CHANGELOG-zh.md`、`scripts/check-i18n.mjs`、`scripts/check-version.mjs` 纳入 `frontend.yml` 触发路径，确保版本或日志改动必走前端测试与版本校验。
+- **影响文件**：`.github/workflows/{test,frontend}.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`。

@@ -7,14 +7,15 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::{
-    central_repo, crypto, error::AppError, git_credentials, repo_lock::RepoLock, skill_metadata,
-    skill_store::SkillStore,
+    central_repo, crypto, error::AppError, git_credentials, migrations, repo_lock::RepoLock,
+    skill_metadata, skill_store::SkillStore,
 };
 
 const LEGACY_DB_NAME: &str = "skills-manager.db";
 const STAGED_DB_NAME: &str = "skills-master.db.migrated";
 const STAGED_KEY_NAME: &str = ".secret.key.migrated";
 const SECRET_KEY_NAME: &str = ".secret.key";
+const WHATS_NEW_SEEN_KEY: &str = "whats_new_seen_version";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyInstallInfo {
@@ -89,6 +90,26 @@ fn open_legacy_db_readonly(db_path: &Path) -> anyhow::Result<Connection> {
     .with_context(|| format!("Failed to open legacy database {}", db_path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(conn)
+}
+
+fn read_legacy_schema_version(conn: &Connection) -> anyhow::Result<u32> {
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version)
+}
+
+fn clear_staged_whats_new_seen(staged_db: &Path) -> anyhow::Result<()> {
+    let conn = Connection::open(staged_db)
+        .with_context(|| format!("Failed to open staged database {}", staged_db.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    let has_settings: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_settings {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [WHATS_NEW_SEEN_KEY])?;
+    }
+    Ok(())
 }
 
 fn read_legacy_counts_from_db(db_path: &Path) -> anyhow::Result<(usize, usize)> {
@@ -169,6 +190,20 @@ pub fn detect_legacy_install(store: &SkillStore) -> Result<LegacyInstallInfo, Ap
     }
 
     let (skill_count, preset_count) = if has_db {
+        if let Ok(conn) = open_legacy_db_readonly(&legacy_db) {
+            if let Ok(schema_ver) = read_legacy_schema_version(&conn) {
+                if schema_ver > migrations::LATEST_VERSION {
+                    let msg = format!(
+                        "Legacy database schema version ({schema_ver}) is newer than this version of Skills Master supports ({}); upgrade Skills Master before migrating.",
+                        migrations::LATEST_VERSION
+                    );
+                    detection_warning = Some(match detection_warning {
+                        Some(prev) => format!("{prev}; {msg}"),
+                        None => msg,
+                    });
+                }
+            }
+        }
         match read_legacy_counts_from_db(&legacy_db) {
             Ok(counts) => counts,
             Err(err) => {
@@ -265,6 +300,19 @@ pub fn prepare_legacy_migration(
         )));
     }
 
+    if has_db {
+        let legacy_conn =
+            open_legacy_db_readonly(&legacy_db).map_err(|e| AppError::db(format!("{e:#}")))?;
+        let legacy_schema_version = read_legacy_schema_version(&legacy_conn)
+            .map_err(|e| AppError::db(format!("{e:#}")))?;
+        if legacy_schema_version > migrations::LATEST_VERSION {
+            return Err(AppError::invalid_input(format!(
+                "Legacy database schema version ({legacy_schema_version}) is newer than this version of Skills Master supports ({}); upgrade Skills Master before migrating.",
+                migrations::LATEST_VERSION
+            )));
+        }
+    }
+
     let _lock = RepoLock::acquire_foreground("legacy-migration")
         .map_err(|e| AppError::io(format!("{e:#}")))?;
 
@@ -313,6 +361,8 @@ pub fn prepare_legacy_migration(
                     "Failed to snapshot legacy database via VACUUM INTO: {e}"
                 ))
             })?;
+
+        clear_staged_whats_new_seen(&staged_db).map_err(|e| AppError::db(format!("{e:#}")))?;
 
         if let Ok((db_skill_count, _)) = read_legacy_counts_from_db(&staged_db) {
             copied_skills_count = db_skill_count;
@@ -841,5 +891,86 @@ mod tests {
         let err = prepare_legacy_migration(&same_store, LegacyMigrationOptions::default())
             .unwrap_err();
         assert!(err.to_string().contains("same directory"));
+    }
+
+    #[test]
+    fn refuses_legacy_db_with_newer_schema_version_without_touching_files() {
+        let env = TestEnv::new();
+        let legacy_base = env.legacy_default_base();
+        fs::create_dir_all(legacy_base.join("skills")).unwrap();
+        let legacy_skill = legacy_base.join("skills/alpha");
+        write_skill_dir(&legacy_skill, "alpha");
+
+        let legacy_db = legacy_base.join(LEGACY_DB_NAME);
+        let legacy_store = SkillStore::new(&legacy_db).unwrap();
+        legacy_store
+            .insert_skill(&sample_skill("s1", "alpha", &legacy_skill, None))
+            .unwrap();
+        drop(legacy_store);
+
+        let newer_version = migrations::LATEST_VERSION + 1;
+        let conn = Connection::open(&legacy_db).unwrap();
+        conn.pragma_update(None, "user_version", newer_version)
+            .unwrap();
+        drop(conn);
+
+        let (master_store, _) = app_state::initialize_store_for_test().unwrap();
+        let info = detect_legacy_install(&master_store).unwrap();
+        assert!(info.detected);
+        assert!(
+            info.detection_warning
+                .as_deref()
+                .unwrap_or("")
+                .contains("newer than this version"),
+            "unexpected warning: {:?}",
+            info.detection_warning
+        );
+
+        let err =
+            prepare_legacy_migration(&master_store, LegacyMigrationOptions::default()).unwrap_err();
+        assert!(
+            err.to_string().contains("newer than this version"),
+            "unexpected error: {err}"
+        );
+        assert!(!env.master_default_base().join("skills/alpha").exists());
+        assert!(!env.master_default_base().join(STAGED_DB_NAME).exists());
+    }
+
+    #[test]
+    fn clears_whats_new_seen_version_during_legacy_migration() {
+        let env = TestEnv::new();
+        let legacy_base = env.legacy_default_base();
+        fs::create_dir_all(legacy_base.join("skills")).unwrap();
+        let legacy_skill = legacy_base.join("skills/alpha");
+        write_skill_dir(&legacy_skill, "alpha");
+
+        let legacy_db = legacy_base.join(LEGACY_DB_NAME);
+        let legacy_store = SkillStore::new(&legacy_db).unwrap();
+        legacy_store
+            .insert_skill(&sample_skill("s1", "alpha", &legacy_skill, None))
+            .unwrap();
+        legacy_store
+            .set_setting(WHATS_NEW_SEEN_KEY, "1.45.0")
+            .unwrap();
+        drop(legacy_store);
+
+        let (master_store, _) = app_state::initialize_store_for_test().unwrap();
+        prepare_legacy_migration(&master_store, LegacyMigrationOptions::default()).unwrap();
+        drop(master_store);
+
+        let (restarted_store, _) = app_state::initialize_store_for_test().unwrap();
+        assert_eq!(
+            restarted_store.get_setting(WHATS_NEW_SEEN_KEY).unwrap(),
+            None
+        );
+
+        let legacy_after = SkillStore::new(&legacy_db).unwrap();
+        assert_eq!(
+            legacy_after
+                .get_setting(WHATS_NEW_SEEN_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("1.45.0")
+        );
     }
 }

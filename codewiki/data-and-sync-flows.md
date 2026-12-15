@@ -2,6 +2,8 @@
 
 ## 1. SQLite 核心表结构（`migrations.rs` `LATEST_VERSION = 9`）
 
+> **共用版本边界（`[Fork-009]`）**：SQLite `LATEST_VERSION`（`9`）、`sync_metadata.rs` 的 `SCHEMA_VERSION` / `APP_MIN_VERSION`（`"2.0.0"`）与 `merge/protocol.rs` 的 `MERGE_PROTOCOL_VERSION`（`2`）均与上游共享同一编号体系；Fork 不独立递增，亦不得将 `app_min_version` 与 Fork `0.x` 应用版本号直接比较。
+
 - `skills`：中央仓库技能主表（`id`、`name`、`source_type`、`source_ref`、`source_revision`、`remote_revision`、`central_path`、`content_hash`、`update_status` 等）。
 - `skill_targets`：全局 Agent 部署记录表（`(skill_id, tool)` 唯一，`target_path`、`mode`、`status`、`source_hash`）。
 - `scenarios` / `scenario_skills` / `scenario_skill_tools` / `active_scenario`：Preset（内部仍称 Scenario）定义、成员关系及 per-skill per-tool 开关。
@@ -53,11 +55,11 @@
 
 ## 6. 从旧版 `Skills Manager` 非破坏性迁移流（`legacy_migration.rs`）
 
-1. **只读探测（`detect_legacy_skills_manager`）**：读取 `<config_dir>/skills-manager/repo-config.json`（缺失或损坏时回退 `~/.skills-manager`），以 `SQLITE_OPEN_READ_ONLY`（`busy_timeout=5000`）查询 `skills` / `scenarios` 数量，不写入旧版目录。
+1. **只读探测（`detect_legacy_skills_manager`）**：读取 `<config_dir>/skills-manager/repo-config.json`（缺失或损坏时回退 `~/.skills-manager`），以 `SQLITE_OPEN_READ_ONLY`（`busy_timeout=5000`）校验旧库 `PRAGMA user_version <= migrations::LATEST_VERSION` 并查询 `skills` / `scenarios` 数量，不写入旧版目录。
 2. **预暂存快照（`migrate_from_legacy_skills_manager`）**：
-   - 校验目标库为空（0 skills）且源/目标非同一规范路径后获取 `RepoLock`；
+   - 校验目标库为空（0 skills）、源/目标非同一规范路径且旧库 `user_version <= LATEST_VERSION` 后获取 `RepoLock`；
    - 只读复制 `skills/`（含 `.skills-manager/` 与 `.git/`）、`scenarios/` 与 `.secret.key.migrated` 到新库目录；
-   - 在只读连接上执行 `VACUUM INTO '<new_base>/skills-master.db.migrated'`（支持旧版 WAL 运行中在线一致性快照）；
+   - 在只读连接上执行 `VACUUM INTO '<new_base>/skills-master.db.migrated'`（支持旧版 WAL 运行中在线一致性快照），随后从暂存库清理 `whats_new_seen_version`（避免沿用上游版本号导致迁移后不展示 Fork 更新说明）；
    - 解密旧 `git_backup_remote_url` 并通过 `git_credentials::copy_legacy_credential` 将凭据从 `skills-manager-git-backup` 复制到 `skills-master-git-backup`；
    - 在 `skills-master/repo-config.json` 写入 `pending_legacy_import` 标记后触发受控重启。
 3. **重启首阶段原子切换与共存防线（`app_state.rs`）**：
