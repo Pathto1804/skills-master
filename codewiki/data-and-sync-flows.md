@@ -64,3 +64,11 @@
    - 在 `SkillStore::new` 打开之前原子替换 `skills-master.db`（清理旧 `-wal`/`-shm`）与 `.secret.key`；
    - 打开并自动迁移 DB Schema 后，执行 `rebase_db_paths` 将 `central_path` / `source_ref` / `source_ref_resolved` 改写为新库路径，并强制设置 `auto_backup_enabled = "false"`；
    - `repoint_symlinks == false` 时清空 `skill_targets` 并保持旧版 Agent/项目符号链接原封不动（`NoClobber` 防误覆写）；`repoint_symlinks == true` 时调用 `repoint_symlinks` 仅重指指向旧库的链接，不动外部链接。
+
+## 7. 成组编排闭环与批量导入策展流（`[Fork-008]`）
+
+1. **四层正交模型（零新增持久化表）**：`Source`（只读物理上游，本地批量导入写入 `source_ref = 父目录` + `source_subpath = 相对子路径`，由 `resolve_local_source_path` 校验防 `..`/绝对路径穿越并向后兼容 `source_subpath = None`）→ `Tag`（轻量多对多分类）→ `Preset`（纯策展集合，支持多组叠加部署）→ `Deploy`（显式写入 Agent/Project）。
+2. **显式 Opt-in 批量导入流（`confirm_git_install` / `confirm_local_batch_import` / `skills install --tag --preset --create-preset`）**：
+   - 预览阶段标记 `already_installed`；部分已存在时默认仅勾选新技能，全量已存在时默认全选；
+   - 单次 `RepoLock` 内完成安装入库，并由 `apply_post_install_curation_unlocked` 完成标签**并集合并**、新建/加入 Preset 与单次 `sync_metadata::write_all_from_db_unlocked` 落盘；
+   - 若用户显式勾选了 `deploy_tools`，则在**释放 `RepoLock` 后**逐目标按 `DeployIntent::Managed`（`ReplacePolicy::NoClobber`）部署，遇冲突或未安装/禁用工具仅计入 `deploy_skipped` 并在汇总 Toast 明示，绝不回滚已入库的技能、标签与 Preset。

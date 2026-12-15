@@ -312,10 +312,16 @@ export interface GitSkillPreview {
   rel_path: string;
   name: string;
   description: string | null;
+  already_installed: boolean;
 }
 
 export interface GitPreviewResult {
   temp_dir: string;
+  skills: GitSkillPreview[];
+}
+
+export interface LocalBatchPreviewResult {
+  folder_path: string;
   skills: GitSkillPreview[];
 }
 
@@ -324,14 +330,53 @@ export interface SkillInstallItem {
   name: string;
 }
 
+export interface BatchImportOptions {
+  tags?: string[];
+  preset_id?: string | null;
+  new_preset_name?: string | null;
+  deploy_tools?: string[];
+}
+
+export interface BatchInstallSummary {
+  installed_skill_ids: string[];
+  installed_count: number;
+  created_preset_id: string | null;
+  deployed_count: number;
+  deploy_skipped: string[];
+}
+
 export const previewGitInstall = (repoUrl: string) =>
   invoke<GitPreviewResult>("preview_git_install", { repoUrl });
 
-export const confirmGitInstall = (repoUrl: string, tempDir: string, items: SkillInstallItem[]) =>
-  invoke<void>("confirm_git_install", { repoUrl, tempDir, items });
+export const confirmGitInstall = (
+  repoUrl: string,
+  tempDir: string,
+  items: SkillInstallItem[],
+  options?: BatchImportOptions
+) =>
+  invoke<BatchInstallSummary>("confirm_git_install", {
+    repoUrl,
+    tempDir,
+    items,
+    options: options ?? null,
+  });
 
 export const cancelGitPreview = (tempDir: string) =>
   invoke<void>("cancel_git_preview", { tempDir });
+
+export const previewLocalBatchImport = (folderPath: string) =>
+  invoke<LocalBatchPreviewResult>("preview_local_batch_import", { folderPath });
+
+export const confirmLocalBatchImport = (
+  folderPath: string,
+  items: SkillInstallItem[],
+  options?: BatchImportOptions
+) =>
+  invoke<BatchInstallSummary>("confirm_local_batch_import", {
+    folderPath,
+    items,
+    options: options ?? null,
+  });
 
 export const installFromSkillssh = (source: string, skillId: string) =>
   invoke<void>("install_from_skillssh", { source, skillId });
@@ -427,6 +472,21 @@ export interface BatchImportResult {
 
 export const batchImportFolder = (folderPath: string) =>
   invoke<BatchImportResult>("batch_import_folder", { folderPath });
+
+export interface BatchEditSkillTagsResult {
+  updated: number;
+}
+
+export const batchEditSkillTags = (
+  skillIds: string[],
+  adds: string[],
+  removes: string[]
+) =>
+  invoke<BatchEditSkillTagsResult>("batch_edit_skill_tags", {
+    skillIds,
+    adds,
+    removes,
+  });
 
 export const getAllTags = () => invoke<string[]>("get_all_tags");
 
@@ -845,6 +905,13 @@ export const addSkillToPreset = (skillId: string, presetId: string) =>
 
 export const removeSkillFromPreset = (skillId: string, presetId: string) =>
   invoke<void>("remove_skill_from_preset", { skillId, presetId });
+
+export const setPresetSkillsBatch = (
+  presetId: string,
+  skillIds: string[],
+  add: boolean
+) =>
+  invoke<void>("set_preset_skills_batch", { presetId, skillIds, add });
 
 export const reorderPresets = (ids: string[]) =>
   invoke<void>("reorder_presets", { ids });

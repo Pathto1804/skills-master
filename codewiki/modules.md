@@ -8,12 +8,13 @@
 | `src/context/AppContext.tsx` | 全局应用状态（presets / tools / managedSkills / projects / appUpdate）、Tauri 事件监听与启动检查 |
 | `src/context/ThemeContext.tsx` | 主题（light / dark / system）管理 |
 | `src/views/Dashboard.tsx` | 仪表盘概览、覆盖率统计、项目同步异常聚合、Agent 自助管理（`manage-skills`）入口与空库旧版迁移引导横幅（`LegacyMigrationBanner`） |
-| `src/views/MySkills.tsx` | 中央仓库技能列表、空库旧版迁移引导横幅、来源/标签筛选、批量操作、更新检查与拖拽排序 |
+| `src/views/MySkills.tsx` | 中央仓库技能列表、空库旧版迁移引导横幅、来源/标签筛选、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量操作、更新检查与拖拽排序 |
 | `src/views/WorkspaceView.tsx`, `workspaceConfigs.ts` | 通用 Agent 工作区视图，通过 `CODING_WORKSPACE_CONFIG` / `LOBSTER_WORKSPACE_CONFIG` 驱动两类 Agent 页面 |
-| `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程 |
+| `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程；Git 预览与本地文件夹批量导入统一通过 `BatchImportDialog` 承接显式可选归组与部署 |
 | `src/views/ProjectDetail.tsx` | 项目级工作区与 Linked Workspace 管理（双向对比、导入/导出、启用/禁用） |
 | `src/views/Backup.tsx` | Git 备份、GitHub Device Flow 授权、快照版本恢复、冲突解决（keep mine / use remote / keep both） |
 | `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/排序/自定义工具、代理、按技能对象合并开关、自动更新与日志导出 |
+| `src/components/BatchImportDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `AddSkillsSheet.tsx` | 统一成组导入预览/策展弹窗、三态分组组头操作栏、抽屉 Preset 多选筛选与按来源分组勾选 |
 | `src/lib/tauri.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义 |
 | `src/i18n/index.ts`, `*.json` | 多语言初始化与语言回退（`en.json` 为基准，`zh.json` 必须全键对齐） |
 
@@ -21,9 +22,9 @@
 
 | 文件 | 职责说明 |
 |---|---|
-| `skills.rs` | 技能查询、文档/文件/Source Diff 读取、本地/Git/skills.sh 安装、更新检查与批量更新、标签 CRUD |
+| `skills.rs` | 技能查询、文档/文件/Source Diff 读取（`resolve_local_source_path` 兼容子路径与历史单目录）、本地/Git/skills.sh 安装、`preview_local_batch_import` / `confirm_local_batch_import` / `confirm_git_install` 显式策展（`apply_post_install_curation_unlocked`）、更新检查与批量更新、标签 CRUD（含 `batch_edit_skill_tags`） |
 | `sync.rs` | 单个技能同步/取消同步至工具、Preset 内 per-tool 开关查询与设置 |
-| `presets.rs` | Preset CRUD、排序、成员增删、应用预设至默认/Coding Agents |
+| `presets.rs` | Preset CRUD、排序、成员增删（含 `set_preset_skills_batch`）、应用预设至默认/Coding Agents |
 | `projects.rs` | 项目与 Linked Workspace 注册、扫描、技能导出/导入、切换与删除 |
 | `tools.rs` | 工具状态查询、启停、排序、自定义路径覆盖、自定义工具增删与图标设置 |
 | `agent_workspace.rs` | 全局工作区本地未纳管技能的读取、导入中央库、更新与删除 |

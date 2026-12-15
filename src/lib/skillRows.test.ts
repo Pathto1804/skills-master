@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSkillRows, renderedSkillIds } from "./skillRows";
+import { buildTagGroups } from "./skillGroups";
 import { countHiddenSelected } from "./selectionVisibility";
 import type { SkillSourceGroup } from "./skillSource";
 import type { ManagedSkill } from "./tauri";
@@ -117,5 +118,20 @@ describe("hidden selection, as the toolbar and the delete dialog report it", () 
     });
     expect(countHiddenSelected(allIds, renderedSkillIds(ungrouped))).toBe(0);
     expect(countHiddenSelected(allIds, renderedSkillIds(build([repoA, repoB], {}, true)))).toBe(0);
+  });
+
+  it("assigns distinct rowKeys per group and deduplicates renderedSkillIds for multi-tag skills", () => {
+    const shared = { ...skill("shared"), tags: ["alpha", "beta"] };
+    const tagGroups = buildTagGroups([shared]);
+    const rows = buildSkillRows({
+      groups: tagGroups,
+      skills: [shared],
+      openByGroup: {},
+      searching: false,
+    });
+    const skillRows = rows.filter((r) => r.kind === "skill");
+    expect(skillRows).toHaveLength(2);
+    expect(skillRows.map((r) => r.rowKey)).toEqual(["tag:alpha:shared", "tag:beta:shared"]);
+    expect(renderedSkillIds(rows)).toEqual(["shared"]);
   });
 });

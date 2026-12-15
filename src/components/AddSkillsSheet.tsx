@@ -6,13 +6,18 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FolderTree,
   Loader2,
   Search,
+  Square,
+  SquareCheck,
+  SquareMinus,
   X,
 } from "lucide-react";
 import { cn } from "../utils";
 import * as api from "../lib/tauri";
-import type { ManagedSkill, ProjectAgentTarget } from "../lib/tauri";
+import type { ManagedSkill, Preset, ProjectAgentTarget } from "../lib/tauri";
+import { useOptionalApp } from "../context/AppContext";
 import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { countHiddenSelected } from "../lib/selectionVisibility";
@@ -28,12 +33,22 @@ import {
 import { AgentIcon } from "./AgentIcon";
 import { SkillPickerRow } from "./SkillPickerRow";
 import { ChannelPills } from "./ChannelPills";
+import { PresetPicker, type PresetFilterCandidate } from "./PresetPicker";
 import { SourcePicker } from "./SourcePicker";
 import { TagFilterPills } from "./TagFilterPills";
 import { channelLabel, channelsForSkills } from "../lib/skillChannels";
-import { getSkillSourceInfo, sourceCandidates } from "../lib/skillSource";
+import { buildSourceGroups, getSkillSourceInfo, sourceCandidates } from "../lib/skillSource";
 
 const VISIBLE_TARGET_ICON_LIMIT = 5;
+const ADD_SHEET_GROUP_BY_SOURCE_KEY = "skills-master.addSheetGroupBySource";
+
+function readAddSheetGroupBySource(): boolean {
+  try {
+    return localStorage.getItem(ADD_SHEET_GROUP_BY_SOURCE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 export interface GlobalSheetTarget {
   kind: "global";
@@ -62,6 +77,8 @@ interface Props {
   onClose: () => void;
   target: GlobalSheetTarget | ProjectSheetTarget;
   managedSkills: ManagedSkill[];
+  /** Optional preset list override (falls back to AppContext presets when omitted). */
+  presets?: Preset[];
   /** Called after one or more skills successfully installed. */
   onInstalled: () => Promise<void> | void;
 }
@@ -71,14 +88,18 @@ export function AddSkillsSheet(props: Props) {
   return createPortal(<AddSkillsSheetBody {...props} />, document.body);
 }
 
-function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Props) {
+function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsProp, onInstalled }: Props) {
   const { t } = useTranslation();
+  const appPresets = useOptionalApp()?.presets;
+  const presets = useMemo(() => presetsProp ?? appPresets ?? [], [presetsProp, appPresets]);
   const [search, setSearch] = useState("");
   const [tagFilters, setTagFilters] = useState<Set<string>>(new Set());
   // Channels (`source_type`) and Sources (the upstream a skill came from) are
   // different filters; My Skills names them the same way.
   const [channelFilters, setChannelFilters] = useState<Set<string>>(new Set());
   const [sourceSelection, setSourceSelection] = useState<Set<string>>(new Set());
+  const [presetSelection, setPresetSelection] = useState<Set<string>>(new Set());
+  const [groupBySource, setGroupBySource] = useState<boolean>(readAddSheetGroupBySource);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -185,20 +206,52 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
     });
   }, [managedSkills, search, channelFilters, tagFilters]);
 
-  // Candidates before the Source filter is applied, or picking one Source would
-  // remove the others from the menu needed to switch. Same rule as My Skills.
-  const sourceOptions = useMemo(() => sourceCandidates(filtered), [filtered]);
-  const visible = useMemo(
-    () =>
+  // Candidates before the Source / Preset filters are applied, so picking one
+  // Source or Preset never hides the others from the menu needed to switch.
+  const sourceOptions = useMemo(() => {
+    const base =
+      presetSelection.size === 0
+        ? filtered
+        : filtered.filter((skill) => skill.preset_ids.some((id) => presetSelection.has(id)));
+    return sourceCandidates(base);
+  }, [filtered, presetSelection]);
+
+  const presetOptions = useMemo<PresetFilterCandidate[]>(() => {
+    const base =
       sourceSelection.size === 0
         ? filtered
-        : filtered.filter((skill) => sourceSelection.has(getSkillSourceInfo(skill).key)),
-    [filtered, sourceSelection]
+        : filtered.filter((skill) => sourceSelection.has(getSkillSourceInfo(skill).key));
+    const counts = new Map<string, number>();
+    for (const skill of base) {
+      for (const pid of skill.preset_ids) {
+        counts.set(pid, (counts.get(pid) ?? 0) + 1);
+      }
+    }
+    return presets
+      .map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        count: counts.get(preset.id) ?? 0,
+      }))
+      .filter((candidate) => candidate.count > 0);
+  }, [filtered, sourceSelection, presets]);
+
+  const visible = useMemo(
+    () =>
+      filtered.filter((skill) => {
+        if (sourceSelection.size > 0 && !sourceSelection.has(getSkillSourceInfo(skill).key)) {
+          return false;
+        }
+        if (presetSelection.size > 0 && !skill.preset_ids.some((id) => presetSelection.has(id))) {
+          return false;
+        }
+        return true;
+      }),
+    [filtered, sourceSelection, presetSelection]
   );
 
   // Selected skills the filters have hidden. They are still installed, so the
   // footer has to say so rather than let the count disagree with the rows.
-  // The drawer has no collapsed groups, so every skill in `visible` has a row.
   const hiddenSelectedCount = useMemo(
     () => countHiddenSelected(selectedIds, visible.map((skill) => skill.id)),
     [selectedIds, visible]
@@ -214,6 +267,16 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
       return a.name.localeCompare(b.name);
     });
   }, [visible, ctx]);
+
+  const groupedOrdered = useMemo(
+    () => (groupBySource ? buildSourceGroups(ordered) : null),
+    [groupBySource, ordered]
+  );
+
+  const flatRenderedList = useMemo(
+    () => (groupedOrdered ? groupedOrdered.flatMap((group) => group.skills) : ordered),
+    [groupedOrdered, ordered]
+  );
 
   // IDs of skills the user can add (status "available") in the current filtered view.
   const availableIds = useMemo(
@@ -251,13 +314,13 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
   };
 
   // Normal click toggles one row and moves the shift-click anchor there.
-  const handleRowClick = (index: number) => (e: MouseEvent<HTMLDivElement>) => {
-    const skill = ordered[index];
-    if (e.shiftKey && anchorId) {
-      const anchorIndex = ordered.findIndex((s) => s.id === anchorId);
+  const handleRowClick = (skillId: string) => (e: MouseEvent<HTMLDivElement>) => {
+    const index = flatRenderedList.findIndex((s) => s.id === skillId);
+    if (e.shiftKey && anchorId && index !== -1) {
+      const anchorIndex = flatRenderedList.findIndex((s) => s.id === anchorId);
       if (anchorIndex !== -1) {
         const [lo, hi] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex];
-        const rangeIds = ordered
+        const rangeIds = flatRenderedList
           .slice(lo, hi + 1)
           .map((s) => s.id)
           .filter((id) => availableIds.includes(id));
@@ -275,8 +338,30 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
         }
       }
     }
-    toggleSelect(skill.id);
-    setAnchorId(skill.id);
+    toggleSelect(skillId);
+    setAnchorId(skillId);
+  };
+
+  const toggleGroupBySource = () => {
+    const next = !groupBySource;
+    setGroupBySource(next);
+    try {
+      localStorage.setItem(ADD_SHEET_GROUP_BY_SOURCE_KEY, String(next));
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  };
+
+  const toggleGroupAvailable = (groupAvailableIds: string[], select: boolean) => {
+    if (groupAvailableIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of groupAvailableIds) {
+        if (select) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   };
 
   const toggleChannelFilter = (channel: string) => {
@@ -621,6 +706,11 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
               selected={sourceSelection}
               onChange={setSourceSelection}
             />
+            <PresetPicker
+              candidates={presetOptions}
+              selected={presetSelection}
+              onChange={setPresetSelection}
+            />
           </div>
 
           {(allTags.length > 0 || skillsHaveUntagged) && (
@@ -636,6 +726,28 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
           )}
         </div>
 
+        {ordered.length > 0 && (
+          <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-1.5">
+            <span className="text-[11px] text-muted">
+              {t("addFromLibrary.selectedCount", { count: selectableSelected.length })}
+            </span>
+            <button
+              type="button"
+              aria-pressed={groupBySource}
+              onClick={toggleGroupBySource}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                groupBySource
+                  ? "bg-surface-active text-primary"
+                  : "text-muted hover:bg-surface-hover hover:text-secondary"
+              )}
+            >
+              <FolderTree className="h-3 w-3" />
+              {t("addFromLibrary.groupBySource")}
+            </button>
+          </div>
+        )}
+
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
           {ordered.length === 0 ? (
             <div className="px-5 py-12 text-center text-[13px] text-muted">
@@ -643,9 +755,75 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
                 ? t("addFromLibrary.emptyLibrary")
                 : t("addFromLibrary.emptyMatch")}
             </div>
+          ) : groupedOrdered ? (
+            <div>
+              {groupedOrdered.map((group) => {
+                const groupLabel = group.label || t("mySkills.sourcePicker.unknownSource");
+                const groupAvailableIds = group.skills
+                  .filter((skill) => classifySkill(skill, ctx) === "available")
+                  .map((skill) => skill.id);
+                const selectedInGroup = groupAvailableIds.filter((id) =>
+                  selectedIds.has(id)
+                ).length;
+                const allGroupSelected =
+                  groupAvailableIds.length > 0 && selectedInGroup === groupAvailableIds.length;
+                const someGroupSelected =
+                  selectedInGroup > 0 && selectedInGroup < groupAvailableIds.length;
+
+                return (
+                  <div key={group.key} className="border-b border-border-subtle last:border-b-0">
+                    <div className="flex items-center justify-between gap-2 bg-surface/50 px-5 py-2">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={
+                          allGroupSelected ? true : someGroupSelected ? "mixed" : false
+                        }
+                        disabled={groupAvailableIds.length === 0}
+                        onClick={() =>
+                          toggleGroupAvailable(groupAvailableIds, !allGroupSelected)
+                        }
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] font-semibold text-secondary disabled:opacity-50"
+                      >
+                        {allGroupSelected ? (
+                          <SquareCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        ) : someGroupSelected ? (
+                          <SquareMinus className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5 shrink-0 text-faint" />
+                        )}
+                        <span className="truncate">{groupLabel}</span>
+                      </button>
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted">
+                        {t("addFromLibrary.groupAvailableSummary", {
+                          selected: selectedInGroup,
+                          available: groupAvailableIds.length,
+                        })}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-border-subtle">
+                      {group.skills.map((skill) => {
+                        const status = classifySkill(skill, ctx);
+                        return (
+                          <SkillPickerRow
+                            key={`${group.key}:${skill.id}`}
+                            skill={skill}
+                            status={status}
+                            allTags={allTags}
+                            sourceLabel={sourceLabel(skill.source_type)}
+                            selected={selectedIds.has(skill.id)}
+                            onToggle={handleRowClick(skill.id)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <div className="divide-y divide-border-subtle">
-              {ordered.map((skill, index) => {
+              {ordered.map((skill) => {
                 const status = classifySkill(skill, ctx);
                 return (
                   <SkillPickerRow
@@ -655,7 +833,7 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, onInstalled }: Pro
                     allTags={allTags}
                     sourceLabel={sourceLabel(skill.source_type)}
                     selected={selectedIds.has(skill.id)}
-                    onToggle={handleRowClick(index)}
+                    onToggle={handleRowClick(skill.id)}
                   />
                 );
               })}

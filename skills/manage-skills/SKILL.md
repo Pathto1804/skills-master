@@ -122,13 +122,18 @@ chosen ones one at a time: on GitHub, `<repo>/tree/<branch>/<path>`; locally,
 `<folder>/<path>`. A source with no `SKILL.md` anywhere is refused with
 `code: "SKILL_NOT_FOUND"`.
 
-**Default is library-only** — the skill enters the DB but doesn't appear in any agent yet. Prefer an explicit follow-up deployment so scope is unambiguous:
+**Default is library-only** — the skill enters the DB without tags, preset membership, or agent deployments. Curate at install time (library-only, no agent writes) or deploy explicitly afterward:
 
 ```bash
+# Attach tags and/or add to a preset during install (library-only, no disk deploy)
+"$SM" skills install ./my-skill --tag frontend --tag react --preset "Web Dev"
+"$SM" skills install ./my-skill --preset "New Suite" --create-preset --tag suite
+
+# Explicit deployment to agents
 "$SM" skills deploy <skill> --agent claude_code --agent codex
 ```
 
-`--sync` and `--sync-preset` remain legacy shortcuts for the exclusive active-preset workflow.
+`--tag` is repeatable and unions with existing tags. `--preset <REF>` requires an existing preset (failing with `NOT_FOUND` to catch typos) unless `--create-preset` is also passed, and conflicts with legacy `--sync` / `--sync-preset`. `--sync` and `--sync-preset` remain legacy shortcuts for the exclusive active-preset workflow.
 
 **Ref resolution** is deterministic, no path-existence guessing:
 1. Starts with `./`, `../`, `/`, or `~/` → local path

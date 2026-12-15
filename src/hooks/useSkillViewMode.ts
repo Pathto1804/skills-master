@@ -1,34 +1,48 @@
 import { useCallback, useEffect, useState } from "react";
 
 export type SkillViewMode = "grid" | "list";
+export type SkillGroupBy = "none" | "source" | "tag";
 
 /**
  * My Skills view preferences, kept under one key so adding a preference does
  * not add a second storage entry to keep in sync.
  *
- * The stored value used to be the bare string `"grid"` / `"list"`; that form is
- * still read, so an existing installation keeps its view mode.
+ * Reads legacy bare strings (`"grid"` / `"list"`) and legacy `{ groupBySource: true }`
+ * objects so an existing installation keeps its view mode and source grouping.
  */
 interface ViewPreference {
   viewMode: SkillViewMode;
-  groupBySource: boolean;
+  groupBy: SkillGroupBy;
+}
+
+interface StoredPreference {
+  viewMode?: SkillViewMode;
+  groupBy?: SkillGroupBy;
+  groupBySource?: boolean;
 }
 
 const STORAGE_KEY = "skills-master.skillViewMode";
 
-const DEFAULT_PREFERENCE: ViewPreference = { viewMode: "grid", groupBySource: false };
+const DEFAULT_PREFERENCE: ViewPreference = { viewMode: "grid", groupBy: "none" };
+
+function normalizeGroupBy(parsed: StoredPreference): SkillGroupBy {
+  if (parsed.groupBy === "none" || parsed.groupBy === "source" || parsed.groupBy === "tag") {
+    return parsed.groupBy;
+  }
+  return parsed.groupBySource === true ? "source" : "none";
+}
 
 function readPreference(): ViewPreference {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === "grid" || stored === "list") {
-      return { viewMode: stored, groupBySource: false };
+      return { viewMode: stored, groupBy: "none" };
     }
     if (stored) {
-      const parsed = JSON.parse(stored) as Partial<ViewPreference>;
+      const parsed = JSON.parse(stored) as StoredPreference;
       return {
         viewMode: parsed.viewMode === "list" ? "list" : "grid",
-        groupBySource: parsed.groupBySource === true,
+        groupBy: normalizeGroupBy(parsed),
       };
     }
   } catch {
@@ -52,9 +66,9 @@ export function useSkillViewMode() {
     setPreference((prev) => ({ ...prev, viewMode: next }));
   }, []);
 
-  const setGroupBySource = useCallback((next: boolean) => {
-    setPreference((prev) => ({ ...prev, groupBySource: next }));
+  const setGroupBy = useCallback((next: SkillGroupBy) => {
+    setPreference((prev) => ({ ...prev, groupBy: next }));
   }, []);
 
-  return [preference.viewMode, setViewMode, preference.groupBySource, setGroupBySource] as const;
+  return [preference.viewMode, setViewMode, preference.groupBy, setGroupBy] as const;
 }
