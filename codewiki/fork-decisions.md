@@ -87,3 +87,25 @@
   2. **按实际平台裁剪 `.github/workflows/release.yml`**：保留 `Windows-x64` 与 `Linux-x64` 构建目标及对应的 `verify-updater-assets` 校验（`skills-master-cli-Windows-x64.exe`、`skills-master-cli-Linux-x64` 与 `windows-x86_64` / `linux-x86_64` updater 元数据），移除无 Apple Developer ID 凭据时必败的 macOS 签名/公证步骤及上游官网 `Rebuild skillsmanager.dev`（`VERCEL_DEPLOY_HOOK_URL`）步骤。
   3. **清理官网下载跳转**：将 `src/views/Settings.tsx` 的 `WEBSITE_URL` 与 `.github/ISSUE_TEMPLATE/config.yml` 跳转指向 `https://github.com/Pathto1804/skills-master/releases`，并更新 `README.md` 明确本 Fork 的发布包与更新来源于本仓库 Releases（同时保留上游仓库归属说明）。
 - **影响文件**：`src-tauri/tauri.conf.json`、`.github/workflows/release.yml`、`src/views/Settings.tsx`、`.github/ISSUE_TEMPLATE/config.yml`、`README.md`、`codewiki/fork-decisions.md`。
+
+---
+
+## [Fork-008] 2026-12-14 — 收口四层正交编排模型（Source / Tag / Preset / Deploy），不新增独立 `Pack` 实体
+
+- **状态**：`accepted`（已于 `feat/skill-group-orchestration` 分支完成前后端、CLI 与测试落地）
+- **背景**：现实中大量技能以仓库套件形式发布（如 `mattpocock/skills`），导入后散落中央库、缺少成组归类与整组启用路径；同时现有架构已存在 `Source`、`Tag`、`Preset` 三个半连通概念，需要决定是引入第 4 个一等持久化实体（`Pack`/`Collection`），还是打通既有模型闭环。
+- **决策**：
+  1. **坚持四层正交领域模型（见根目录 [CONTEXT.md](../CONTEXT.md)），不新增 `packs` 表**：
+     - `Source`（只读物理上游出处）、`Tag`（轻量多对多分类）、`Preset`（纯策展技能集合，在工作区/项目通过 `PresetBar` 多组叠加部署/卸载）、`Deploy`（显式写入 Agent/Project 目录）。
+     - 保持 SQLite `LATEST_VERSION = 9` 与 `.skills-manager/` 元数据结构不变，确保历史 Git Backup 与对象级三方合并（`core/merge/`）100% 兼容。
+  2. **成组导入采用显式可选（Opt-in）归组，禁止静默全自动归组**：
+     - 在 Git 仓库预览弹窗与本地文件夹批量导入确认弹窗中，统一提供默认关闭/留空的“打标签 / 归入新建或已有 Preset / 可选部署到 Agents”选项，并辅以仓库名/目录名快捷建议芯片；已存在技能默认取消勾选（全量已存在时默认全选以适配重装），标签采用并集合并；部署遇 `NoClobber` 冲突时部分成功容错、不回滚已导入技能。
+  3. **本地批量导入统一采用 `source_ref`（父目录）+ `source_subpath`（相对子路径）**：
+     - 与 Git 多技能仓库存储结构对齐，使同批本地导入技能可自动聚类于同一父目录 `Source` 组；`reimport`、更新检查与 diff 通过统一辅助函数拼接 `source_ref.join(source_subpath)` 解析，对既有 `source_subpath = None` 记录 100% 向后兼容。
+  4. **CLI 与前端语义对齐**：
+     - 保留 `skills install --sync` / `--sync-preset` 向后兼容；新增纯策展参数 `--tag`（可重复）、`--preset`（仅入组不写盘）与 `--create-preset`（防拼错自动建组）。
+- **已权衡并放弃的备选方案**：
+  - 引入独立 `Pack / Collection` 表并支持 `Preset` 嵌套引用 `Pack`（`scenario_packs`）。放弃原因：需 SQLite `v9 → v10` 迁移、扩展 `.skills-manager/` 协议与对象级三方合并引擎（破坏旧备份互通），且显著扩大后续同步上游 `skills-manager` 的合并冲突面；对当前“成组导入 + 整组归类 + 一键叠加启用”的核心痛点属于过度设计。
+- **后果与边界**：
+  - `Preset` 不支持嵌套联动；若外部仓库上游后续新增了之前未安装的技能，需用户再次预览该仓库（新增项默认勾选、已有项默认跳过）或后续按需扩展“按 Source 扫描新增技能”。
+- **影响文件**：`CONTEXT.md`、`skills/manage-skills/SKILL.md`、`src-tauri/src/{lib.rs,bin/skills-master-cli.rs,core/skill_store.rs,commands/{skills,presets}.rs}`、`src/{lib/{batchImport,skillGroups,skillRows,tauri}.ts,hooks/{useMultiSelect,useSkillViewMode}.ts,components/{AddSkillsSheet,BatchImportDialog,CreatePresetDialog,PresetPicker,SkillGroupHeader}.tsx,views/{InstallSkills,MySkills}.tsx,i18n/{en,zh}.json}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`及对应 Rust/Vitest 单测文件。
