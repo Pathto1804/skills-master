@@ -68,7 +68,7 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
 | `src-tauri/src/core/git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | System `git` discovery (`PATH` + platform install fallbacks, `CREATE_NO_WINDOW`), OS keychain + `git-askpass.sh` credential injection, system `git` skill cache fetching, and local `git2` tree checks |
 | `src-tauri/src/core/file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | Filesystem watcher with self-write mute, periodic update checker, and `~/.skills-master/bin/skills-master-cli` publishing |
 | `skills/manage-skills/SKILL.md` | Agent-facing skill documentation for driving `skills-master-cli` |
-| `scripts/` | `check-ui-spec.mjs`, `check-i18n.mjs`, `prepare-release.mjs`, `run-rust-cli.mjs` |
+| `scripts/` | `check-ui-spec.mjs`, `check-i18n.mjs`, `check-version.mjs`, `prepare-release.mjs`, `run-rust-cli.mjs` |
 | `codewiki/` | Versioned architecture, module, flow, and fork decision wiki (must stay in sync with code changes) |
 
 ---
@@ -96,8 +96,13 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
    - Canonical marker is `SKILL.md`; `skill.md` is supported for legacy compatibility. Never treat `README.md` or `CLAUDE.md` as skill markers (see `docs/skill-format-detection-spec.md`).
 7. **CLI Bridge Contract (`cli_bridge.rs`)**:
    - The app publishes the bundled `skills-master-cli` binary to `~/.skills-master/bin/` and writes `.version` last after verifying `--version` matches `CARGO_PKG_VERSION`. Never break this stamp ordering.
-8. **Release & Packaging Contract**:
-   - Version bumps must stay synchronized across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, and `CHANGELOG-zh.md` (use `npm run release:prepare -- <patch|minor|major|x.y.z>`).
+8. **Release, Versioning & Packaging Contract**:
+   - **Independent Fork SemVer (`0.1.0+`)**: Fork versioning is decoupled from upstream and starts at `0.1.0` (`MAJOR.MINOR.PATCH` only; no `-beta`/`-rc` pre-release suffixes because frontend `compareVersions` expects numeric segments; respect Windows MSI limits `255.255.65535`).
+     - In `0.x`: bump `PATCH` for bug fixes / upstream patch syncs; bump `MINOR` for new features, upstream minor/major syncs, or breaking CLI/`--json` changes; docs/CI-only changes do not cut a release.
+     - Promote to `1.0.0` only after: (1) verifying an end-to-end Release install → in-app auto-update, (2) declaring CLI `--json` stable, and (3) two consecutive green release pipeline runs. After `1.0.0`, follow standard SemVer.
+   - **Shared Upstream Schema & Protocol Versions**: `migrations.rs` (`LATEST_VERSION`), `sync_metadata.rs` (`SCHEMA_VERSION`, `APP_MIN_VERSION`), and `merge/protocol.rs` (`MERGE_PROTOCOL_VERSION`) are shared with upstream and must NOT be incremented independently by the Fork (nor compared against Fork `0.x` app versions).
+   - **5-File Sync & Gate**: Version bumps must stay synchronized across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, plus `CHANGELOG.md` and `CHANGELOG-zh.md` (via `npm run release:prepare -- <patch|minor|major|x.y.z>` on `chore/release-vX.Y.Z`, checked by `npm run lint` and `npm run release:check -- --tag vX.Y.Z` in `.github/workflows/release.yml`).
+   - **Tag & Rollback Discipline**: Push annotated tags (`vX.Y.Z`) on `main` individually (`git push origin vX.Y.Z`, never `--tags`/`--follow-tags`). Never delete/retag or reuse a published version; if a faulty release ships, mark it pre-release and patch forward (`X.Y.(Z+1)`).
    - This fork intentionally diverges from upstream `skills-manager` naming (`productName: "skills-master"`, `identifier: "com.skillsmaster.desktop"`, binary `skills-master-cli`, `~/.skills-master`, `<config_dir>/skills-master/`, `skills-master.db`) so it installs and runs side-by-side with upstream `Skills Manager` without overwriting configs, libraries, or single-instance locks (see `[Fork-004]`). Internal protocol markers (`skills/.skills-manager/`, `refs/skills-manager/*`, `scenarios*` SQLite tables) remain unchanged for Git Backup compatibility.
    - Do not modify `CHANGELOG.md` / `CHANGELOG-zh.md` with an `[Unreleased]` section for ordinary dev commits unless preparing a release.
 
@@ -196,6 +201,7 @@ npm run cli -- --help
 4. **合并策略**：
    - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。
    - **上游同步分支（`sync/upstream-*`）**：**必须使用普通 Merge Commit（严禁 Squash / Rebase）**，以保留与 `upstream/main` 的共同祖先（merge-base），防止后续同步反复冲突。
-5. **文档同步与发版**：
+5. **上游同步冲突与发版规则**：
+   - 在 `sync/upstream-*` 分支解决合并冲突时：5 个版本文件中的 Fork 版本号字段与 `CHANGELOG.md` / `CHANGELOG-zh.md` 一律保留 Fork 侧（`--ours`）；依赖变更正常合并；`migrations.rs` 与协议常量沿用上游；合并后同步更新本文顶部上游基线，并在下一个 Fork 版本的 `Developer & Governance` 中记录 `Synced upstream Skills Manager vA.B.C`。
    - 改动须在同一分支同步更新 `codewiki/`（见 §2.2）。
-   - 仅在需要产出安装包时于 `main` 打 `v*` tag 触发 `.github/workflows/release.yml`。
+   - 发版准备统一在 `chore/release-vX.Y.Z` 分支执行 `npm run release:prepare`，手写两份 CHANGELOG 后通过 Fork 内 PR 合入 `main`，再在 `main` 打 annotated tag `vX.Y.Z` 并经用户授权推送（`git push origin vX.Y.Z`）触发 `.github/workflows/release.yml`。

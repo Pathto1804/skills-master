@@ -1,15 +1,16 @@
 {
   "name": "skills-master",
   "private": true,
-  "version": "1.45.0",
+  "version": "0.1.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
     "build": "tsc -b && vite build",
-    "lint": "eslint . && node scripts/check-ui-spec.mjs && node scripts/check-i18n.mjs",
+    "lint": "eslint . && node scripts/check-ui-spec.mjs && node scripts/check-i18n.mjs && node scripts/check-version.mjs",
     "preview": "vite preview",
+    "release:check": "node scripts/check-version.mjs",
     "release:prepare": "node scripts/prepare-release.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",

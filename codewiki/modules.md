@@ -54,3 +54,9 @@
 
 - 顶层子命令：`repo`、`agents`（别名 `tools`）、`skills`、`presets`（别名 `scenarios`）、`git`、`projects`。
 - 全局选项：`--json`（机器可读输出与结构化错误码如 `TARGET_CONFLICT`）、`--skills-root <path>`（隔离操作外部仓库，状态存于 `~/.skills-master/external/<name>-<hash>/`）。
+
+## 5. 发布与治理脚本（`scripts/`）
+
+- `check-ui-spec.mjs`、`check-i18n.mjs`、`check-version.mjs`：由 `npm run lint` 执行；`check-version.mjs` 同时作为 `npm run release:check -- --tag vX.Y.Z` 在 `.github/workflows/release.yml` 中阻断包名、5 文件版本、tag 或双语 CHANGELOG 不一致的发布。
+- `prepare-release.mjs`：同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 与双语 `CHANGELOG*.md` 占位条目。
+- `run-rust-cli.mjs`：本地编译并执行/安装 `skills-master-cli`。

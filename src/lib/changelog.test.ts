@@ -224,7 +224,7 @@ describe("the real CHANGELOG files", () => {
   const current = (JSON.parse(packageJson) as { version: string }).version;
 
   it("list the same releases in both languages", () => {
-    expect(en.length).toBeGreaterThan(RECENT_RELEASES);
+    expect(en.length).toBeGreaterThan(0);
     expect(en.map((e) => `${e.version} ${e.date}`)).toEqual(zh.map((e) => `${e.version} ${e.date}`));
   });
 

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "skills-master",
-  "version": "1.45.0",
+  "version": "0.1.0",
   "identifier": "com.skillsmaster.desktop",
   "build": {
     "frontendDist": "../dist",
