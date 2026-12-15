@@ -1232,54 +1232,44 @@ export function InstallSkills() {
 
       {activeTab === "local" && (
         <div className="space-y-4 pb-8 animate-in fade-in duration-300">
-          <section className="app-panel overflow-hidden">
-            <div className="border-b border-border-subtle px-4 py-3.5">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div className="max-w-xl">
-                  <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-muted">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border bg-accent-bg px-2 py-1 font-medium text-accent-light">
-                      <FolderUp className="h-3.5 w-3.5" />
-                      {t("install.local.title")}
-                    </span>
-                  </div>
+          <section className="app-panel p-6">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-xl">
+                <h2 className="text-[14px] font-semibold text-primary">
+                  {t("install.local.title")}
+                </h2>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  {t("install.local.description")}
+                </p>
+              </div>
 
-                  <h2 className="text-[14px] font-semibold text-secondary">
-                    {t("install.local.title")}
-                  </h2>
-                  <p className="mt-1 text-[13px] leading-5 text-muted">
-                    {t("install.local.description")}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handleLocalFolderInstall}
-                    className="app-button-primary"
-                  >
-                    <FolderUp className="h-4 w-4" />
-                    {t("install.local.selectFolder")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLocalFileInstall}
-                    className="app-button-secondary bg-background"
-                  >
-                    <UploadCloud className="h-4 w-4" />
-                    {t("install.local.selectArchive")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBatchImportFolder}
-                    className="app-button-secondary bg-background"
-                  >
-                    <FolderInput className="h-4 w-4" />
-                    {t("install.local.batchImport")}
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleLocalFolderInstall}
+                  className="app-button-primary"
+                >
+                  <FolderUp className="h-4 w-4" />
+                  {t("install.local.selectFolder")}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLocalFileInstall}
+                  className="app-button-secondary bg-background"
+                >
+                  <UploadCloud className="h-4 w-4" />
+                  {t("install.local.selectArchive")}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBatchImportFolder}
+                  className="app-button-secondary bg-background"
+                >
+                  <FolderInput className="h-4 w-4" />
+                  {t("install.local.batchImport")}
+                </button>
               </div>
             </div>
-
           </section>
 
           {localError ? (
@@ -1486,16 +1476,16 @@ export function InstallSkills() {
 
       {activeTab === "git" && (
         <div className="animate-in fade-in duration-300">
-          <div className="app-panel max-w-lg p-5">
+          <div className="app-panel max-w-2xl p-6">
             <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-surface-hover">
               <Github className="h-5 w-5 text-tertiary" />
             </div>
-            <h2 className="mb-1 text-[14px] font-semibold text-primary">{t("install.gitTitle")}</h2>
-            <p className="mb-4 text-[13px] text-muted">{t("install.gitDesc")}</p>
+            <h2 className="mb-1.5 text-[14px] font-semibold text-primary">{t("install.gitTitle")}</h2>
+            <p className="mb-5 text-[13px] leading-relaxed text-muted">{t("install.gitDesc")}</p>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="mb-1 block text-[13px] font-medium text-tertiary">
+                <label className="mb-1.5 block text-[13px] font-medium text-tertiary">
                   {t("install.repoUrl")}
                 </label>
                 <input
@@ -1516,7 +1506,7 @@ export function InstallSkills() {
                   </span>
                 </div>
               )}
-              <div className="flex gap-2 pt-2">
+              <div className="flex gap-2 pt-1">
                 {gitLoading ? (
                   <button
                     onClick={() => gitCancelKey && handleCancelInstall(gitCancelKey)}
