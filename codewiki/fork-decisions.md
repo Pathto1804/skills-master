@@ -134,3 +134,38 @@
   2. **PR 级并发取消**：在 `test.yml` 与 `frontend.yml` 均配置 `concurrency`（按 PR 编号或分支分组），仅在 `pull_request` 事件自动取消旧提交的在途运行，避免连续合入 `main` 时互相中断。
   3. **补齐前端 CI 触发路径**：将 `CHANGELOG.md`、`CHANGELOG-zh.md`、`scripts/check-i18n.mjs`、`scripts/check-version.mjs` 纳入 `frontend.yml` 触发路径，确保版本或日志改动必走前端测试与版本校验。
 - **影响文件**：`.github/workflows/{test,frontend}.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`。
+
+---
+
+## [Fork-011] 2026-12-15 — 解耦技能库、Preset 与显式部署模型，退场 GUI 隐式 `active_scenario` 同步
+
+- **状态**：`in_progress`（**Phase 1 已合入 `main`；Phase 2 已于 `feat/unified-detail-explicit-deploy` 落地**；Phase 3 待按期实施，详见 [codewiki/specs/skills-management-decoupling-refactor.md](./specs/skills-management-decoupling-refactor.md)）
+- **背景**：应用从早期单激活场景（`active_scenario`）向多 Preset 叠加模型演进后处于半迁移状态，导致 9 类隐性体验撕裂：
+  1. 「技能库」（`/my-skills`）与侧边栏 Preset 列表共用同一路由并强制绑定 `viewedPreset`，列表重排、开关含义、拖拽与侧边栏双高亮全部受限于隐形 Preset；
+  2. 技能卡片右上角大开关改 Preset 成员（不写盘）、右下角 `SyncDots` 改真实部署（立刻写盘），而详情页右侧 Agent 开关仅当 `viewedPreset === activePreset` 时才写盘，形成“意图 vs 事实”双重分裂；
+  3. 后台隐式 `active_scenario` 会在每次启动（`ensure_default_startup_scenario`）或设置页开启 Agent / 改路径时静默写盘，甚至强造 `Default` Preset，直接违背产品「显式部署、绝不自动同步」承诺；
+  4. `PresetBar` 卸载会误伤其他已完全激活 Preset 共享的技能；项目页 `PresetBar` 与 `AddSkillsSheet` 目标 Agent 不一致；侧边栏数字与工作区磁盘数口径打架、Agent 排序双源（`localStorage` vs SQLite `tool_order`）；工作区已纳管技能详情残缺且批量操作缺少批量卸载与批量归入指定 Preset。
+- **决策**：
+  1. **三层路由与心智彻底解耦（Phase 1）**：
+     - `/my-skills` 成为纯粹的全量「技能库」，彻底脱离 `viewedPreset`：状态分段器改为「全部 / 已部署 / 未部署」，新增 `PresetPicker`（含“未归入任何 Preset”）与显式排序（按名称 / 最近更新 / 已部署优先），移除卡片 Preset 开关与库内拖拽；卡片左上圆点表达真实全局部署状态，底部左侧显示所属 Preset 徽章，右侧保留 `SyncDots`；
+     - 新增专属路由 `/presets/:presetId`：默认纯成员视图（支持拖拽排序与右上角移出成员），提供「+ 添加技能」侧边抽屉与顶部轻量全局 Agents 部署/卸载动作栏；侧边栏实现路由互斥高亮。
+  2. **统一详情面板与退场 GUI 隐式 `active_scenario`（Phase 2）**：
+     - `SkillDetailPanel` 固定为「全局 Agents 真实部署开关（立刻写盘）→ 所属 Presets 多选（纯编组）→ 项目工作区 → 来源与路径」四段式；在「全局工作区」点开已纳管技能时直接复用同一面板并按需叠加当前 Agent 本地差异横幅与本地/中央库 Diff；
+     - 停止 GUI 启动自动同步（`app_state.rs` 启动阶段仅保留 `resync_targets_to_sync_mode` 与路径修复，不再调用 `ensure_default_startup_scenario` 写盘或强造 `Default` Preset）；设置页修改 Agent 路径改为迁移该 Agent 原先已部署的 `skill_targets`，重新启用 Agent 零静默写盘；新机从 Git 备份恢复后仅入库并显式引导部署；
+     - **零协议破坏边界**：保留 SQLite `LATEST_VERSION = 9`、`active_scenario` 表、`scenario_skill_tools` 表及 `.skills-manager/scenarios/*.json` 的 `tool_toggles` 序列化字段原样不动，保证 Git Backup 与旧版迁移 100% 兼容；`skills-master-cli` 保留既有 `presets use` / `skills sync` 显式命令向后兼容（但不强行自动新建 `Default` Preset），后端 `sync_skill_to_tool` / `unsync_skill_from_tool` / `apply_skills_to_tools` 不再回写 `active_scenario` 的 `scenario_skill_tools`。
+  3. **工作区一致性与批量操作闭环（Phase 3）**：
+     - **重叠 Preset 卸载保护**：在 `PresetBar` 与系统托盘卸载 Preset A 时，自动跳过仍被其他已完全激活（`active`）Preset 持有的共享技能，并在 Toast 明示保留项；
+     - **项目页目标一致**：`ProjectDetail` 的 `PresetBar` 与 `AddSkillsSheet` 共享 `lastUsedExportAgents`（首次回退默认导出 Agents）并在 `PresetBar` 前置展示当前目标 Agent；
+     - **单一数据源**：废除侧边栏 `localStorage` Agent 排序，统一收敛至 SQLite `tool_order`；由 `AppContext` 维护共享 `agentDiskCounts` 供侧边栏与 `WorkspaceView` 共用；
+     - **批量对称补齐**：技能库多选与组头支持「批量归入/移出指定 Preset（含另存为新 Preset）」，`BatchSyncAgentDialog` 升级为显式「部署到 Agent / 从 Agent 卸载」双模式，并清理扫描导入页过期文案。
+- **已权衡并放弃的备选方案**：
+  - **在 `/my-skills` 内继续通过清空 `viewedPreset` 或增加 URL 参数止血**：放弃原因——无法消除幽灵 `active_scenario` 重启复活与详情页假开关的根因。
+  - **全栈物理删除 `active_scenario` 与 `scenario_skill_tools` 表并破坏 CLI 兼容**：放弃原因——违背 `AGENTS.md §4.8` 共用 Schema `LATEST_VERSION = 9` 与 `.skills-manager/` 协议约束，且破坏既有 CLI 脚本与上游同步合并基线。
+  - **保留“可选自动同步主 Preset”开关**：放弃原因——维持双重心理模型，用户明确选择全显式部署原则。
+- **后果与边界**：
+  - 用户从空白机恢复 Git 备份后不会自动往 Agent 目录写入文件，需通过引导去工作区或 Preset 页手动点一次部署；
+  - 若旧用户曾依赖 `scenario_skill_tools` 做“单 Preset 内分 Agent 开关”，GUI 不再暴露该粒度，改以“按需拆 Preset + 技能详情真实 Agent 开关微调”替代。
+- **落地进度与影响范围**：
+  - **Phase 1（已落地并合入 `main`）**：`CONTEXT.md`、`codewiki/{architecture,modules,fork-decisions}.md`、`codewiki/specs/skills-management-decoupling-refactor.md`、`src/{App.tsx,context/AppContext.tsx,lib/skillPickerStatus.ts,views/{MySkills.tsx,PresetDetail.tsx},components/{Sidebar.tsx,CommandPalette.tsx,PresetPicker.tsx,SkillGroupHeader.tsx,SkillPickerRow.tsx,AddSkillsSheet.tsx,AddSkillsToPresetSheet.tsx,PresetDeployDialog.tsx,SortableSkillItem.tsx},i18n/{en,zh,zh-TW,es,ko}.json}` 及对应 Vitest 单测。
+  - **Phase 2（已落地，分支 `feat/unified-detail-explicit-deploy`）**：`src/{context/AppContext.tsx,hooks/useSkillDetailActions.tsx,lib/localSkillStatus.ts,components/{SkillDetailPanel.tsx,SkillDetailPanel.test.tsx,SkillProjectsSection.tsx},views/{MySkills.tsx,PresetDetail.tsx,WorkspaceView.tsx,WorkspaceView.test.tsx},i18n/{en,zh}.json}`、`src-tauri/src/{core/{app_state,scenario_service,sync_metadata}.rs,commands/{sync,tools,presets}.rs,bin/skills-master-cli.rs}`、`codewiki/{architecture,modules,data-and-sync-flows,fork-decisions}.md`。
+  - **Phase 3（计划中）**：`src/{components/{PresetBar,BatchSyncAgentDialog},views/{ProjectDetail,Settings}}`、`src-tauri/src/{lib,commands/{presets,scan}}.rs` 与共享 `agentDiskCounts` / `tool_order` 统一。

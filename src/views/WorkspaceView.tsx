@@ -26,10 +26,12 @@ import { toast } from "sonner";
 import { cn, compactHomePath } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
+import { useSkillDetailActions } from "../hooks/useSkillDetailActions";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PresetBar } from "../components/PresetBar";
 import { AgentIcon } from "../components/AgentIcon";
 import { DetailSheet } from "../components/DetailSheet";
+import { SkillDetailPanel } from "../components/SkillDetailPanel";
 import { SegmentedTabs } from "../components/SegmentedTabs";
 import { DetailEmptyPaper, DetailPaper } from "../components/DetailPaper";
 import { SkillMarkdown } from "../components/SkillMarkdown";
@@ -37,6 +39,7 @@ import { DocumentDiffViewer } from "../components/DocumentDiffViewer";
 import * as api from "../lib/tauri";
 import type { ManagedSkill, ProjectSkill } from "../lib/tauri";
 import { getErrorMessage } from "../lib/error";
+import { getLocalStatusMeta } from "../lib/localSkillStatus";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { getTagActiveColor, getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import { AddSkillsSheet } from "../components/AddSkillsSheet";
@@ -212,41 +215,20 @@ function WorkspaceSkillCard({
   );
 }
 
-function getLocalStatusMeta(t: (key: string) => string, status: ProjectSkill["sync_status"]) {
-  switch (status) {
-    case "in_sync":
-      return {
-        label: t("globalWorkspace.localSkills.status.inSync"),
-        className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-      };
-    case "project_newer":
-      return {
-        label: t("globalWorkspace.localSkills.status.localNewer"),
-        className: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-      };
-    case "center_newer":
-      return {
-        label: t("globalWorkspace.localSkills.status.centerNewer"),
-        className: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
-      };
-    case "diverged":
-      return {
-        label: t("globalWorkspace.localSkills.status.diverged"),
-        className: "bg-violet-500/10 text-violet-700 dark:text-violet-300",
-      };
-    default:
-      return {
-        label: t("globalWorkspace.localSkills.status.localOnly"),
-        className: "bg-surface-hover text-muted",
-      };
-  }
-}
-
 export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
   const { agentKey } = useParams<{ agentKey?: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { tools, managedSkills, presets, refreshManagedSkills, refreshTools } = useApp();
+  const {
+    tools,
+    managedSkills,
+    presets,
+    projects = [],
+    refreshManagedSkills,
+    refreshTools,
+    refreshPresets,
+    refreshProjects,
+  } = useApp();
 
   const [viewMode, setViewMode] = useSkillViewMode();
   const [search, setSearch] = useState("");
@@ -256,6 +238,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
   const [localSkills, setLocalSkills] = useState<ProjectSkill[]>([]);
   const [localSkillsLoading, setLocalSkillsLoading] = useState(false);
   const [localActionKey, setLocalActionKey] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<{ skillId: string; localRelativePath: string } | null>(null);
   const [localDetailSkill, setLocalDetailSkill] = useState<ProjectSkill | null>(null);
   const [localDocContent, setLocalDocContent] = useState<string | null>(null);
   const [localCenterDocContent, setLocalCenterDocContent] = useState<string | null>(null);
@@ -405,12 +388,68 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
 
   useEffect(() => {
     localDetailRequestRef.current += 1;
+    setDetailTarget(null);
     setLocalDetailSkill(null);
     setUploadConfirmSkill(null);
     setPullConfirmSkill(null);
     setDeleteLocalConfirmSkill(null);
     setTagFilters(new Set());
   }, [currentTool?.key]);
+
+  const managedSkillById = useMemo(
+    () => new Map(managedSkills.map((skill) => [skill.id, skill])),
+    [managedSkills]
+  );
+
+  const selectedManagedSkill = useMemo(
+    () => (detailTarget ? managedSkillById.get(detailTarget.skillId) ?? null : null),
+    [detailTarget, managedSkillById]
+  );
+
+  const selectedWorkspaceLocalSkill = useMemo(
+    () =>
+      detailTarget
+        ? localSkills.find((skill) => skill.relative_path === detailTarget.localRelativePath) ?? null
+        : null,
+    [detailTarget, localSkills]
+  );
+
+  const allManagedTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const skill of managedSkills) {
+      for (const tag of skill.tags) {
+        if (tag.trim()) tags.add(tag);
+      }
+    }
+    return Array.from(tags).sort((a, b) => a.localeCompare(b));
+  }, [managedSkills]);
+
+  const {
+    checkingSkillId,
+    updatingSkillId,
+    skillToDelete,
+    setSkillToDelete,
+    pendingRemoval,
+    setPendingRemoval,
+    canRefresh,
+    refreshLabel,
+    handleCheckUpdate,
+    handleRefreshSkill,
+    handleRelinkSource,
+    handleDetachSource,
+    handleAddTag,
+    handleRemoveTag,
+    handleDeleteSkill,
+    skillMenuActions,
+    confirmPendingRemoval,
+  } = useSkillDetailActions({
+    selectedSkillId: detailTarget?.skillId ?? null,
+    closeSkillDetail: () => setDetailTarget(null),
+    refreshManagedSkills,
+    refreshPresets,
+    onAfterTagChange: loadLocalSkills,
+    onAfterSkillDelete: loadLocalSkills,
+  });
 
   const agentSkills = useMemo(
     () =>
@@ -608,6 +647,9 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       try {
         await api.importGlobalLocalSkillToCenter(currentTool.key, skill.relative_path);
         toast.success(t("globalWorkspace.localSkills.uploadedToast", { name: skill.name, agent: currentTool.display_name }));
+        setLocalDetailSkill((prev) =>
+          prev?.relative_path === skill.relative_path ? null : prev
+        );
         await Promise.all([loadLocalSkills(), refreshManagedSkills()]);
       } catch (error: unknown) {
         toast.error(getErrorMessage(error, t("common.error")));
@@ -660,8 +702,21 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
   const openLocalDetail = useCallback(
     async (skill: ProjectSkill) => {
       if (!currentTool) return;
+      const managedMatch = skill.center_skill_id
+        ? managedSkillById.get(skill.center_skill_id) ?? null
+        : null;
+      if (managedMatch) {
+        setLocalDetailSkill(null);
+        setDetailTarget({
+          skillId: managedMatch.id,
+          localRelativePath: skill.relative_path,
+        });
+        return;
+      }
+
       const requestId = localDetailRequestRef.current + 1;
       localDetailRequestRef.current = requestId;
+      setDetailTarget(null);
       setLocalDetailSkill(skill);
       setLocalContentTab("local");
       setLocalDocContent(null);
@@ -695,7 +750,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
           });
       }
     },
-    [currentTool]
+    [currentTool, managedSkillById]
   );
 
   const existsInGlobal = useCallback(
@@ -1169,6 +1224,42 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         />
       )}
 
+      <SkillDetailPanel
+        key={selectedManagedSkill?.id ?? "workspace-skill-detail-empty"}
+        skill={selectedManagedSkill}
+        onClose={() => setDetailTarget(null)}
+        tools={tools}
+        presets={presets}
+        projects={projects}
+        onProjectsChanged={refreshProjects}
+        onAgentTargetsChanged={loadLocalSkills}
+        workspaceLocalContext={
+          selectedWorkspaceLocalSkill && currentTool
+            ? {
+                agentKey: currentTool.key,
+                agentDisplayName: currentTool.display_name,
+                localSkill: selectedWorkspaceLocalSkill,
+                pulling: localActionKey === `pull:${selectedWorkspaceLocalSkill.relative_path}`,
+                uploading: localActionKey === `upload:${selectedWorkspaceLocalSkill.relative_path}`,
+                onPullFromLibrary: () => setPullConfirmSkill(selectedWorkspaceLocalSkill),
+                onUploadToLibrary: () => setUploadConfirmSkill(selectedWorkspaceLocalSkill),
+              }
+            : null
+        }
+        menuActions={selectedManagedSkill ? skillMenuActions(selectedManagedSkill) : undefined}
+        canRefresh={selectedManagedSkill ? canRefresh(selectedManagedSkill) : false}
+        refreshLabel={selectedManagedSkill ? refreshLabel(selectedManagedSkill) : undefined}
+        updating={!!selectedManagedSkill && updatingSkillId === selectedManagedSkill.id}
+        checking={!!selectedManagedSkill && checkingSkillId === selectedManagedSkill.id}
+        onRefresh={selectedManagedSkill ? () => { void handleRefreshSkill(selectedManagedSkill); } : undefined}
+        onCheckUpdate={selectedManagedSkill ? () => { void handleCheckUpdate(selectedManagedSkill); } : undefined}
+        onRelinkSource={selectedManagedSkill ? () => { void handleRelinkSource(selectedManagedSkill); } : undefined}
+        onDetachSource={selectedManagedSkill ? () => { void handleDetachSource(selectedManagedSkill); } : undefined}
+        allTags={allManagedTags}
+        onAddTag={selectedManagedSkill ? (tag) => handleAddTag(selectedManagedSkill, tag) : undefined}
+        onRemoveTag={selectedManagedSkill ? (tag) => { void handleRemoveTag(selectedManagedSkill, tag); } : undefined}
+      />
+
       <DetailSheet
         open={!!localDetailSkill}
         title={localDetailSkill?.name ?? ""}
@@ -1186,6 +1277,23 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
               {getLocalStatusMeta(t, localDetailSkill.sync_status).label}
             </span>
           ) : null
+        }
+        actions={
+          localDetailSkill && !localDetailSkill.center_skill_id ? (
+            <button
+              type="button"
+              onClick={() => void handleUploadLocalSkill(localDetailSkill)}
+              disabled={localActionKey === `upload:${localDetailSkill.relative_path}`}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-accent-border bg-accent-dark px-2.5 text-[12px] font-medium text-white transition-colors hover:bg-accent disabled:opacity-50"
+            >
+              {localActionKey === `upload:${localDetailSkill.relative_path}` ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
+              {t("globalWorkspace.localSkills.importToLibrary")}
+            </button>
+          ) : undefined
         }
         onClose={() => setLocalDetailSkill(null)}
       >
@@ -1277,6 +1385,30 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         onConfirm={handleBatchDeleteLocal}
       />
 
+      <ConfirmDialog
+        open={pendingRemoval !== null}
+        tone="warning"
+        title={t("mySkills.updateActions.removalTitle")}
+        message={t("mySkills.updateActions.removalMessage", {
+          name: pendingRemoval?.skill.name ?? "",
+          count: pendingRemoval?.removals.length ?? 0,
+        })}
+        details={pendingRemoval?.removals.map((r) =>
+          r.location === "library" ? r.path : `${r.location}: ${r.path}`
+        )}
+        confirmLabel={t("mySkills.updateActions.removalConfirm")}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={confirmPendingRemoval}
+      />
+      <ConfirmDialog
+        open={skillToDelete !== null}
+        title={t("mySkills.delete")}
+        message={t("mySkills.deleteConfirm", { name: skillToDelete?.name || "" })}
+        onClose={() => setSkillToDelete(null)}
+        onConfirm={async () => {
+          if (skillToDelete) handleDeleteSkill(skillToDelete);
+        }}
+      />
       <ConfirmDialog
         open={!!deleteLocalConfirmSkill}
         title={t("globalWorkspace.localSkills.deleteLocalConfirmTitle")}

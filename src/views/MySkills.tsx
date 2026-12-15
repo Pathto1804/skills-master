@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search,
   LayoutGrid,
@@ -16,15 +16,12 @@ import {
   Loader2,
   SquareCheck,
   Square,
-  GripVertical,
-  Circle,
   FolderTree,
   Pencil,
   Share2,
   Tag,
   Trash2,
 } from "lucide-react";
-import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -32,6 +29,7 @@ import { cn } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
 import { useMultiSelect } from "../hooks/useMultiSelect";
+import { useSkillDetailActions } from "../hooks/useSkillDetailActions";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { TagRenameDialog } from "../components/TagRenameDialog";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
@@ -42,16 +40,15 @@ import { BatchSyncAgentDialog } from "../components/BatchSyncAgentDialog";
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { SyncDots } from "../components/SyncDots";
-import { ToggleSwitch } from "../components/ToggleSwitch";
-import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
+import { CardActionMenu } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
 import * as api from "../lib/tauri";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import type {
   ManagedSkill,
+  Preset,
   ToolInfo,
   GitBackupStatus,
-  SkillToolToggle,
 } from "../lib/tauri";
 import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
@@ -65,6 +62,11 @@ import {
 } from "../lib/skillGroups";
 import { channelsForSkills } from "../lib/skillChannels";
 import { ChannelPills } from "../components/ChannelPills";
+import {
+  PresetPicker,
+  UNASSIGNED_PRESET_FILTER,
+  type PresetFilterCandidate,
+} from "../components/PresetPicker";
 import { SourcePicker } from "../components/SourcePicker";
 import { TagFilterPills } from "../components/TagFilterPills";
 import {
@@ -72,80 +74,9 @@ import {
   getSkillSourceInfo,
   sourceCandidates,
 } from "../lib/skillSource";
-import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  rectSortingStrategy,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 
-interface SortableSkillItemProps {
-  id: string;
-  disabled: boolean;
-  className?: string;
-  /** Overrides the handle styling (grid cards render it inside the status-dot slot). */
-  handleClassName?: string;
-  handleTitle?: string;
-  children: (dragHandle: React.ReactNode) => React.ReactNode;
-}
-
-function SortableSkillItem({
-  id,
-  disabled,
-  className,
-  handleClassName,
-  handleTitle,
-  children,
-}: SortableSkillItemProps) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id, disabled });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : undefined,
-  };
-
-  const handle = !disabled ? (
-    <div
-      ref={setActivatorNodeRef}
-      {...attributes}
-      {...listeners}
-      onClick={(e) => e.stopPropagation()}
-      title={handleTitle}
-      className={
-        handleClassName ??
-        "flex cursor-grab items-center justify-center rounded-md p-1 text-faint transition-colors hover:bg-surface-hover hover:text-muted active:cursor-grabbing"
-      }
-    >
-      <GripVertical className="h-4 w-4" />
-    </div>
-  ) : null;
-
-  return (
-    <div ref={setNodeRef} style={style} className={cn("h-full", className)}>
-      {children(handle)}
-    </div>
-  );
-}
+type LibraryFilterMode = "all" | "deployed" | "undeployed";
+type LibrarySortBy = "name" | "updated" | "deployed";
 
 function getToolDisplayName(toolKey: string, tools: ToolInfo[]) {
   return tools.find((tool) => tool.key === toolKey)?.display_name || toolKey;
@@ -159,14 +90,13 @@ export function MySkills() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const {
-    viewedPreset,
-    activePreset,
+    presets = [],
     tools,
     managedSkills: skills,
+    loading = false,
     refreshPresets,
     refreshManagedSkills,
     refreshTools,
-    setViewedPresetId,
     detailSkillId,
     openSkillDetailById,
     closeSkillDetail,
@@ -183,7 +113,9 @@ export function MySkills() {
   // default would hide the only skill it holds without saving a row.
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [sourceSelection, setSourceSelection] = useState<Set<string>>(new Set());
-  const [filterMode, setFilterMode] = useState<"all" | "enabled" | "available">("all");
+  const [presetSelection, setPresetSelection] = useState<Set<string>>(new Set());
+  const [filterMode, setFilterMode] = useState<LibraryFilterMode>("all");
+  const [sortBy, setSortBy] = useState<LibrarySortBy>("name");
   // Which channel (`source_type`) a skill came through — git, skills.sh, a
   // site, a local install, an import. Distinct from the Source grouping below.
   const [channelFilters, setChannelFilters] = useState<Set<string>>(new Set());
@@ -195,8 +127,6 @@ export function MySkills() {
   const [tagToRename, setTagToRename] = useState<string | null>(null);
   const [tagToDelete, setTagToDelete] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
-  const refreshAfterDeleteRef = useRef<number | null>(null);
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
@@ -206,33 +136,62 @@ export function MySkills() {
     initialName: string;
     skills: ManagedSkill[];
   } | null>(null);
-  const [batchToggling, setBatchToggling] = useState(false);
   const [checkingAll, setCheckingAll] = useState(false);
-  const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
-  const [updatingSkillId, setUpdatingSkillId] = useState<string | null>(null);
   const [batchUpdating, setBatchUpdating] = useState(false);
-  const [toolToggles, setToolToggles] = useState<SkillToolToggle[] | null>(null);
-  const [togglingToolKey, setTogglingToolKey] = useState<string | null>(null);
   const [togglingTarget, setTogglingTarget] = useState<{ skillId: string; tool: string } | null>(null);
   const [gitStatus, setGitStatus] = useState<GitBackupStatus | null>(null);
   const [gitRemoteConfig, setGitRemoteConfig] = useState("");
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
-  const [skillToDelete, setSkillToDelete] = useState<ManagedSkill | null>(null);
   const [tagInput, setTagInput] = useState("");
 
-  const [presetSkillOrder, setPresetSkillOrder] = useState<string[]>([]);
+  const {
+    checkingSkillId,
+    updatingSkillId,
+    deletingIds,
+    skillToDelete,
+    setSkillToDelete,
+    pendingRemoval,
+    setPendingRemoval,
+    canRefresh,
+    refreshLabel,
+    handleCheckUpdate,
+    handleRefreshSkill,
+    handleRelinkSource,
+    handleDetachSource,
+    handleAddTag: addSkillTag,
+    handleRemoveTag,
+    handleDeleteSkill,
+    skillMenuActions,
+    confirmPendingRemoval,
+  } = useSkillDetailActions({
+    selectedSkillId: detailSkillId,
+    closeSkillDetail,
+    refreshManagedSkills,
+    refreshPresets,
+  });
 
-  const viewedPresetName = viewedPreset?.name || t("mySkills.currentPresetFallback");
+  const presetById = useMemo(
+    () => new Map(presets.map((preset) => [preset.id, preset])),
+    [presets]
+  );
 
-  // Fetch sort order whenever active preset changes
   useEffect(() => {
-    if (!viewedPreset) {
-      setPresetSkillOrder([]);
-      return;
-    }
-    api.getPresetSkillOrder(viewedPreset.id).then(setPresetSkillOrder).catch(() => {});
-  }, [viewedPreset, skills]);
+    if (loading) return;
+    setPresetSelection((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (id === UNASSIGNED_PRESET_FILTER || presetById.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [loading, presetById]);
 
   // Skills with an unresolved sync conflict get a "needs attention" badge
   // that jumps to the Backup page (merge-engine design §4 UI).
@@ -308,12 +267,14 @@ export function MySkills() {
     channelFilters.size > 0 ||
     tagFilters.size > 0 ||
     sourceSelection.size > 0 ||
+    presetSelection.size > 0 ||
     filterMode !== "all";
   const clearFilters = () => {
     setSearch("");
     setChannelFilters(new Set());
     setTagFilters(new Set());
     setSourceSelection(new Set());
+    setPresetSelection(new Set());
     setFilterMode("all");
   };
 
@@ -336,8 +297,14 @@ export function MySkills() {
     return displayNames;
   }, [skills]);
 
-  const { filtered, sourceOptions, preSelectionSourceGroups } = useMemo(() => {
-    const result = skills.filter((skill) => {
+  const {
+    filtered,
+    sourceOptions,
+    presetOptions,
+    unassignedCount,
+    preSelectionSourceGroups,
+  } = useMemo(() => {
+    const baseFiltered = skills.filter((skill) => {
       const displayName = skillDisplayNames.get(skill.id) || skill.name;
       const matchesSearch = skillSearchMatches(normalizedQuery, [
         skill.name,
@@ -356,47 +323,88 @@ export function MySkills() {
         if (!matchUntagged && !matchTag) return false;
       }
 
-      if (!viewedPreset) return true;
-
-      const enabledInPreset = skill.preset_ids.includes(viewedPreset.id);
-      if (filterMode === "enabled") return enabledInPreset;
-      if (filterMode === "available") return !enabledInPreset;
+      if (filterMode === "deployed") return skill.targets.length > 0;
+      if (filterMode === "undeployed") return skill.targets.length === 0;
       return true;
     });
 
-    // Always sort enabled skills first; within enabled group, use custom sort order
-    if (viewedPreset) {
-      result.sort((a, b) => {
-        const aEnabled = a.preset_ids.includes(viewedPreset.id) ? 0 : 1;
-        const bEnabled = b.preset_ids.includes(viewedPreset.id) ? 0 : 1;
-        if (aEnabled !== bEnabled) return aEnabled - bEnabled;
-        // Within same group, use preset sort order
-        const aOrder = presetSkillOrder.indexOf(a.id);
-        const bOrder = presetSkillOrder.indexOf(b.id);
-        if (aOrder !== -1 && bOrder !== -1) return aOrder - bOrder;
-        if (aOrder !== -1) return -1;
-        if (bOrder !== -1) return 1;
-        return a.name.localeCompare(b.name);
-      });
-    }
+    const compareSkills = (a: ManagedSkill, b: ManagedSkill) => {
+      const aName = skillDisplayNames.get(a.id) || a.name;
+      const bName = skillDisplayNames.get(b.id) || b.name;
+      if (sortBy === "updated") {
+        if (b.updated_at !== a.updated_at) return b.updated_at - a.updated_at;
+      } else if (sortBy === "deployed") {
+        const aDeployed = a.targets.length > 0 ? 0 : 1;
+        const bDeployed = b.targets.length > 0 ? 0 : 1;
+        if (aDeployed !== bDeployed) return aDeployed - bDeployed;
+      }
+      const byName = aName.localeCompare(bName);
+      return byName !== 0 ? byName : a.id.localeCompare(b.id);
+    };
 
-    // Candidates, and the grouping to reuse below, come from the result
-    // *before* the source selection is applied. Otherwise picking a source
-    // would remove the others from the menu the user needs in order to switch
-    // sources.
-    const groups = buildSourceGroups(result);
-    const candidates = sourceCandidates(result);
+    const matchesPreset = (skill: ManagedSkill) => {
+      if (presetSelection.size === 0) return true;
+      const wantUnassigned = presetSelection.has(UNASSIGNED_PRESET_FILTER);
+      const matchUnassigned = wantUnassigned && skill.preset_ids.length === 0;
+      const matchPreset = skill.preset_ids.some((id) => presetSelection.has(id));
+      return matchUnassigned || matchPreset;
+    };
 
-    if (sourceSelection.size === 0) {
-      return { filtered: result, sourceOptions: candidates, preSelectionSourceGroups: groups };
+    // Source candidates exclude sourceSelection so switching sources remains possible,
+    // while Preset candidates exclude presetSelection so switching presets remains possible.
+    const sourceCandidateBase = baseFiltered.filter(matchesPreset).sort(compareSkills);
+    const groups = buildSourceGroups(sourceCandidateBase);
+    const candidates = sourceCandidates(sourceCandidateBase);
+
+    const presetCandidateBase =
+      sourceSelection.size === 0
+        ? baseFiltered
+        : baseFiltered.filter((skill) => sourceSelection.has(getSkillSourceInfo(skill).key));
+    const presetCounts = new Map<string, number>();
+    let unassigned = 0;
+    for (const skill of presetCandidateBase) {
+      if (skill.preset_ids.length === 0) {
+        unassigned += 1;
+      } else {
+        for (const pid of skill.preset_ids) {
+          presetCounts.set(pid, (presetCounts.get(pid) ?? 0) + 1);
+        }
+      }
     }
+    const presetCandidates: PresetFilterCandidate[] = presets
+      .map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        count: presetCounts.get(preset.id) ?? 0,
+      }))
+      .filter((candidate) => candidate.count > 0 || presetSelection.has(candidate.id));
+
+    const finalFiltered =
+      sourceSelection.size === 0
+        ? sourceCandidateBase
+        : sourceCandidateBase.filter((skill) =>
+            sourceSelection.has(getSkillSourceInfo(skill).key)
+          );
 
     return {
-      filtered: result.filter((skill) => sourceSelection.has(getSkillSourceInfo(skill).key)),
+      filtered: finalFiltered,
       sourceOptions: candidates,
+      presetOptions: presetCandidates,
+      unassignedCount: unassigned,
       preSelectionSourceGroups: groups,
     };
-  }, [skills, skillDisplayNames, normalizedQuery, channelFilters, tagFilters, sourceSelection, filterMode, viewedPreset, presetSkillOrder]);
+  }, [
+    skills,
+    presets,
+    skillDisplayNames,
+    normalizedQuery,
+    channelFilters,
+    tagFilters,
+    sourceSelection,
+    presetSelection,
+    filterMode,
+    sortBy,
+  ]);
 
   // Without a source selection the groups from above already describe
   // `filtered`; only a narrowing selection forces a rebuild. That rebuild must
@@ -442,7 +450,6 @@ export function MySkills() {
     toggleSelect,
     selectMany,
     isAllSelected,
-    anyDisabled,
     handleSelectAll,
     exitMultiSelect,
   } = useMultiSelect({
@@ -452,14 +459,14 @@ export function MySkills() {
     // which groups happen to be open.
     filtered,
     getKey: (s) => s.id,
-    isItemActive: (s) => viewedPreset ? s.preset_ids.includes(viewedPreset.id) : true,
+    isItemActive: () => true,
     filterSignal: JSON.stringify([
       search,
       [...channelFilters].sort(),
       [...tagFilters].sort(),
       [...sourceSelection].sort(),
+      [...presetSelection].sort(),
       filterMode,
-      viewedPreset?.id ?? null,
     ]),
     escapeEnabled:
       !batchTagDialogOpen &&
@@ -487,43 +494,6 @@ export function MySkills() {
     () => skills.find((skill) => skill.id === detailSkillId) || null,
     [detailSkillId, skills]
   );
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
-
-  const handleDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || active.id === over.id || !viewedPreset) return;
-
-      // Only reorder enabled skills (they are always at the front)
-      const enabledSkills = filtered.filter((s) => s.preset_ids.includes(viewedPreset.id));
-      const oldIndex = enabledSkills.findIndex((s) => s.id === active.id);
-      const newIndex = enabledSkills.findIndex((s) => s.id === over.id);
-      if (oldIndex === -1 || newIndex === -1) return;
-
-      const reordered = [...enabledSkills];
-      const [moved] = reordered.splice(oldIndex, 1);
-      reordered.splice(newIndex, 0, moved);
-
-      // Optimistic update
-      setPresetSkillOrder(reordered.map((s) => s.id));
-
-      try {
-        await api.reorderPresetSkills(viewedPreset.id, reordered.map((s) => s.id));
-      } catch {
-        // Revert on failure
-        await api.getPresetSkillOrder(viewedPreset.id).then(setPresetSkillOrder).catch(() => {});
-      }
-    },
-    [filtered, viewedPreset]
-  );
-
-  // Grouped order is source/tag order, not the preset's order, so dragging would
-  // move a skill to a position the user cannot see.
-  const canDrag = !!viewedPreset && activeGroupBy === "none";
 
   const refreshGitStatus = useCallback(async () => {
     try {
@@ -583,54 +553,6 @@ export function MySkills() {
     return () => window.clearTimeout(timer);
   }, [skills, refreshGitStatusLocal]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const loadToggles = async () => {
-      if (!selectedSkill || !viewedPreset) {
-        setToolToggles(null);
-        return;
-      }
-      if (!selectedSkill.preset_ids.includes(viewedPreset.id)) {
-        setToolToggles(null);
-        return;
-      }
-      try {
-        const toggles = await api.getSkillToolToggles(selectedSkill.id, viewedPreset.id);
-        if (!cancelled) setToolToggles(toggles);
-      } catch {
-        if (!cancelled) setToolToggles(null);
-      }
-    };
-    loadToggles();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSkill, viewedPreset]);
-
-  const handleToggleSkillTool = async (toolKey: string, enabled: boolean) => {
-    if (!selectedSkill || !viewedPreset) return;
-    setTogglingToolKey(toolKey);
-    try {
-      await api.setSkillToolToggle(selectedSkill.id, viewedPreset.id, toolKey, enabled);
-      const displayName = getToolDisplayName(toolKey, tools);
-      toast.success(
-        enabled
-          ? t("mySkills.agentToggleEnabled", { agent: displayName })
-          : t("mySkills.agentToggleDisabled", { agent: displayName })
-      );
-      const [, toggles] = await Promise.all([
-        refreshManagedSkills(),
-        api.getSkillToolToggles(selectedSkill.id, viewedPreset.id),
-      ]);
-      setToolToggles(toggles);
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setTogglingToolKey(null);
-    }
-  };
-
   const handleToggleSkillTarget = useCallback(
     async (skill: ManagedSkill, toolKey: string, enabled: boolean) => {
       if (togglingTarget) return;
@@ -653,53 +575,6 @@ export function MySkills() {
       }
     },
     [togglingTarget, tools, t, refreshManagedSkills]
-  );
-
-  const scheduleRefreshAfterDelete = useCallback(() => {
-    if (refreshAfterDeleteRef.current !== null) {
-      window.clearTimeout(refreshAfterDeleteRef.current);
-    }
-    refreshAfterDeleteRef.current = window.setTimeout(() => {
-      refreshAfterDeleteRef.current = null;
-      void Promise.all([refreshManagedSkills(), refreshPresets()]);
-    }, 300);
-  }, [refreshManagedSkills, refreshPresets]);
-
-  useEffect(() => {
-    return () => {
-      if (refreshAfterDeleteRef.current !== null) {
-        window.clearTimeout(refreshAfterDeleteRef.current);
-      }
-    };
-  }, []);
-
-  const handleDeleteSkill = useCallback(
-    (skill: ManagedSkill) => {
-      setDeletingIds((prev) => {
-        if (prev.has(skill.id)) return prev;
-        const next = new Set(prev);
-        next.add(skill.id);
-        return next;
-      });
-      void (async () => {
-        try {
-          await api.deleteManagedSkill(skill.id);
-          if (selectedSkill?.id === skill.id) closeSkillDetail();
-          toast.success(`${skill.name} ${t("mySkills.deleted")}`);
-        } catch (error: unknown) {
-          toast.error(getErrorMessage(error, t("common.error")));
-        } finally {
-          setDeletingIds((prev) => {
-            if (!prev.has(skill.id)) return prev;
-            const next = new Set(prev);
-            next.delete(skill.id);
-            return next;
-          });
-          scheduleRefreshAfterDelete();
-        }
-      })();
-    },
-    [selectedSkill, closeSkillDetail, t, scheduleRefreshAfterDelete]
   );
 
   const handleBatchDelete = async () => {
@@ -740,31 +615,6 @@ export function MySkills() {
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, t("common.error")));
     }
-  };
-
-  const handleTogglePresetBatch = async (skillIds: string[], enabling: boolean) => {
-    if (!viewedPreset || batchToggling || skillIds.length === 0) return;
-    setBatchToggling(true);
-    try {
-      await api.setPresetSkillsBatch(viewedPreset.id, skillIds, enabling);
-      toast.success(
-        enabling
-          ? t("mySkills.batchEnabled", { count: skillIds.length })
-          : t("mySkills.batchDisabled", { count: skillIds.length })
-      );
-      await Promise.all([refreshManagedSkills(), refreshPresets()]);
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-    } finally {
-      setBatchToggling(false);
-    }
-  };
-
-  const handleBatchTogglePreset = async () => {
-    await handleTogglePresetBatch(
-      togglableSelectedSkills.map((s) => s.id),
-      anyDisabled
-    );
   };
 
   const handleSyncAgentsForSkills = async (
@@ -843,7 +693,6 @@ export function MySkills() {
     if (ids.length > 0) {
       await api.setPresetSkillsBatch(created.id, ids, true);
     }
-    setViewedPresetId(created.id);
     await Promise.all([refreshPresets(), refreshManagedSkills()]);
     toast.success(
       t("mySkills.groupHeader.savedAsPreset", {
@@ -851,17 +700,8 @@ export function MySkills() {
         count: ids.length,
       })
     );
+    navigate(`/presets/${created.id}`);
   };
-
-  /** The update the user has been asked to confirm, and what it would remove. */
-  const [pendingRemoval, setPendingRemoval] = useState<{
-    skill: ManagedSkill;
-    removals: api.PendingRemoval[];
-    approval: string | null;
-    /** Set when the pending replacement is a relink, so confirming re-uses the
-     *  directory the user already chose instead of asking for it again. */
-    relinkSource?: string;
-  } | null>(null);
 
   const handleUpdateAvailableSkills = async () => {
     const updatableSkills = skills.filter(
@@ -900,19 +740,6 @@ export function MySkills() {
     }
   };
 
-  const handleTogglePreset = async (skill: ManagedSkill) => {
-    if (!viewedPreset) return;
-    const enabledInPreset = skill.preset_ids.includes(viewedPreset.id);
-    if (enabledInPreset) {
-      await api.removeSkillFromPreset(skill.id, viewedPreset.id);
-      toast.success(`${skill.name} ${t("mySkills.disabledInPreset")}`);
-    } else {
-      await api.addSkillToPreset(skill.id, viewedPreset.id);
-      toast.success(`${skill.name} ${t("mySkills.enabledInPreset")}`);
-    }
-    await Promise.all([refreshManagedSkills(), refreshPresets()]);
-  };
-
   const handleCheckAllUpdates = async () => {
     setCheckingAll(true);
     try {
@@ -926,139 +753,14 @@ export function MySkills() {
     }
   };
 
-  const handleCheckUpdate = async (skill: ManagedSkill) => {
-    setCheckingSkillId(skill.id);
-    try {
-      await api.checkSkillUpdate(skill.id, true);
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setCheckingSkillId(null);
-    }
-  };
-
-  const handleRefreshSkill = async (skill: ManagedSkill, approvedRemovals?: string) => {
-    setUpdatingSkillId(skill.id);
-    try {
-      if (skill.source_type === "local" || skill.source_type === "import") {
-        const result = await api.reimportLocalSkill(skill.id, approvedRemovals);
-        if (result.pending_removals.length > 0) {
-          setPendingRemoval({
-            skill,
-            removals: result.pending_removals,
-            approval: result.removal_approval,
-          });
-          return;
-        }
-        toast.success(t("mySkills.updateActions.reimported"));
-      } else {
-        const result = await api.updateSkill(skill.id, approvedRemovals);
-        // Nothing was changed: the update would have taken away files the new
-        // version does not have. Show them and let the user decide (#256).
-        if (result.pending_removals.length > 0) {
-          setPendingRemoval({
-            skill,
-            removals: result.pending_removals,
-            approval: result.removal_approval,
-          });
-          return;
-        }
-        if (result.skill.update_status === "source_gone") {
-          toast.info(t("mySkills.updateStatus.sourceGone"));
-        } else if (result.content_changed) {
-          toast.success(t("mySkills.updateActions.updated"));
-        } else {
-          toast.info(t("mySkills.updateActions.alreadyUpToDate"));
-        }
-      }
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
-  const handleRelinkSource = async (
-    skill: ManagedSkill,
-    presetSource?: string,
-    approvedRemovals?: string,
-  ) => {
-    const selected =
-      presetSource ?? (await dialogOpen({ directory: true, multiple: false }));
-    if (!selected || Array.isArray(selected)) return;
-
-    setUpdatingSkillId(skill.id);
-    try {
-      const result = await api.relinkLocalSkillSource(
-        skill.id,
-        selected,
-        approvedRemovals,
-      );
-      if (result.pending_removals.length > 0) {
-        setPendingRemoval({
-          skill,
-          removals: result.pending_removals,
-          approval: result.removal_approval,
-          relinkSource: selected,
-        });
-        return;
-      }
-      toast.success(t("mySkills.updateActions.relinked"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
-  const handleDetachSource = async (skill: ManagedSkill) => {
-    setUpdatingSkillId(skill.id);
-    try {
-      await api.detachLocalSkillSource(skill.id);
-      toast.success(t("mySkills.updateActions.detachedSource"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
   /** Resolves true when the tag was added. */
   const handleAddTag = async (skill: ManagedSkill, inputValue?: string): Promise<boolean> => {
-    const trimmed = (inputValue ?? tagInput).trim();
-    if (!trimmed || skill.tags.includes(trimmed)) {
-      setTagInput("");
-      return false;
-    }
-    try {
-      await api.setSkillTags(skill.id, [...skill.tags, trimmed]);
-      toast.success(t("mySkills.tags.tagAdded"));
+    const added = await addSkillTag(skill, inputValue ?? tagInput);
+    setTagInput("");
+    if (added) {
       setTagEditSkillId(null);
-      setTagInput("");
-      await refreshManagedSkills();
-      return true;
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      return false;
     }
-  };
-
-  const handleRemoveTag = async (skill: ManagedSkill, tagToRemove: string) => {
-    try {
-      await api.setSkillTags(skill.id, skill.tags.filter((t) => t !== tagToRemove));
-      toast.success(t("mySkills.tags.tagsUpdated"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-    }
+    return added;
   };
 
   // Replace `oldTag` with `newTag` in the active filter set so the current
@@ -1186,71 +888,21 @@ export function MySkills() {
     }
   };
 
-  const canRefresh = (skill: ManagedSkill) =>
-    skill.source_type === "git" ||
-    skill.source_type === "skillssh" ||
-    ((skill.source_type === "local" || skill.source_type === "import") && !!skill.source_ref);
-
   const anyRefreshableSelected = useMemo(
     () => skills.some((skill) => selectedIds.has(skill.id) && canRefresh(skill)),
-    [skills, selectedIds]
+    [skills, selectedIds, canRefresh]
   );
   const availableUpdateCount = useMemo(
     () => skills.filter((skill) => skill.update_status === "update_available" && canRefresh(skill)).length,
-    [skills]
+    [skills, canRefresh]
   );
   const refreshableSelectedCount = useMemo(
     () => skills.filter((skill) => selectedIds.has(skill.id) && canRefresh(skill)).length,
-    [skills, selectedIds]
+    [skills, selectedIds, canRefresh]
   );
-  /**
-   * Only the selected skills the toggle would actually change — a mixed selection
-   * enables the ones that are off, so the button must not count the rest.
-   */
-  const togglableSelectedSkills = useMemo(() => {
-    if (!viewedPreset) return [];
-    const enabling = anyDisabled;
-    return skills.filter((skill) => {
-      if (!selectedIds.has(skill.id)) return false;
-      return skill.preset_ids.includes(viewedPreset.id) !== enabling;
-    });
-  }, [skills, selectedIds, viewedPreset, anyDisabled]);
 
   const sourceTypeLabel = (skill: ManagedSkill) =>
     skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
-
-  const refreshLabel = (skill: ManagedSkill) =>
-    skill.source_type === "local" || skill.source_type === "import"
-      ? t("mySkills.updateActions.reimport")
-      : t("mySkills.updateActions.update");
-
-  // The "…" menu of a grid card, a list row and the detail sheet: one list so
-  // the three cannot drift apart.
-  const skillMenuActions = (skill: ManagedSkill): CardAction[] => [
-    {
-      key: "check",
-      label: t("mySkills.updateActions.check"),
-      icon: <RefreshCw className={cn("h-3.5 w-3.5", checkingSkillId === skill.id && "animate-spin")} />,
-      disabled: checkingSkillId === skill.id,
-      onSelect: () => handleCheckUpdate(skill),
-    },
-    ...(canRefresh(skill)
-      ? [{
-          key: "refresh",
-          label: refreshLabel(skill),
-          icon: <RotateCcw className={cn("h-3.5 w-3.5", updatingSkillId === skill.id && "animate-spin")} />,
-          disabled: updatingSkillId === skill.id,
-          onSelect: () => handleRefreshSkill(skill),
-        }]
-      : []),
-    {
-      key: "delete",
-      label: t("common.delete"),
-      icon: <Trash2 className="h-3.5 w-3.5" />,
-      danger: true,
-      onSelect: () => setSkillToDelete(skill),
-    },
-  ];
 
   const statusBadge = (skill: ManagedSkill) => {
     if (skill.update_status === "update_available") {
@@ -1311,7 +963,7 @@ export function MySkills() {
           </div>
 
           <div className="app-segmented app-toolbar-segmented shrink-0">
-            {(["all", "enabled", "available"] as const).map((mode) => (
+            {(["all", "deployed", "undeployed"] as const).map((mode) => (
               <button
                 key={mode}
                 onClick={() => setFilterMode(mode)}
@@ -1324,6 +976,17 @@ export function MySkills() {
               </button>
             ))}
           </div>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as LibrarySortBy)}
+            aria-label={t("mySkills.sort.label")}
+            className="app-input shrink-0 bg-surface text-[13px] font-medium"
+          >
+            <option value="name">{t("mySkills.sort.name")}</option>
+            <option value="updated">{t("mySkills.sort.updated")}</option>
+            <option value="deployed">{t("mySkills.sort.deployed")}</option>
+          </select>
 
         </div>
 
@@ -1439,6 +1102,12 @@ export function MySkills() {
           selected={sourceSelection}
           onChange={setSourceSelection}
         />
+        <PresetPicker
+          candidates={presetOptions}
+          selected={presetSelection}
+          onChange={setPresetSelection}
+          unassignedCount={unassignedCount}
+        />
         {(allTags.length > 0 || hasUntaggedSkill) && (
           <>
             <span className="mx-0.5 h-3 w-px bg-border-subtle" />
@@ -1466,20 +1135,6 @@ export function MySkills() {
           selectedCount={selectedIds.size}
           isAllSelected={isAllSelected}
           actions={[
-            ...(viewedPreset && togglableSelectedSkills.length > 0
-              ? [{
-                  key: "toggle",
-                  tone: "primary" as const,
-                  label: anyDisabled
-                    ? t("mySkills.batchEnable", { count: togglableSelectedSkills.length })
-                    : t("mySkills.batchDisable", { count: togglableSelectedSkills.length }),
-                  icon: anyDisabled
-                    ? <CheckCircle2 className="h-3.5 w-3.5" />
-                    : <Circle className="h-3.5 w-3.5" />,
-                  busy: batchToggling,
-                  onSelect: handleBatchTogglePreset,
-                }]
-              : []),
             {
               key: "sync",
               label: t("mySkills.batchSyncAgents", { count: selectedIds.size }),
@@ -1539,11 +1194,6 @@ export function MySkills() {
           )}
         </div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext
-            items={filtered.map((s) => s.id)}
-            strategy={viewMode === "grid" ? rectSortingStrategy : verticalListSortingStrategy}
-          >
           <div
             className={cn(
               "pb-8",
@@ -1573,11 +1223,6 @@ export function MySkills() {
                   isMultiSelect={isMultiSelect}
                   selectedIds={selectedIds}
                   onToggleGroupSelect={(ids, select) => selectMany(ids, select)}
-                  viewedPreset={viewedPreset}
-                  presetToggling={batchToggling}
-                  onToggleGroupPreset={(ids, add) => {
-                    void handleTogglePresetBatch(ids, add);
-                  }}
                   onSyncGroupToAgents={(groupSkills) => setGroupSyncSkills(groupSkills)}
                   onEditGroupTags={(groupSkills) => setGroupTagSkills(groupSkills)}
                   onSaveGroupAsPreset={(suggestedName, groupSkills) =>
@@ -1597,9 +1242,12 @@ export function MySkills() {
             }
 
             const skill = row.skill;
-            const enabledInPreset = viewedPreset
-              ? skill.preset_ids.includes(viewedPreset.id)
-              : false;
+            const isDeployed = skill.targets.length > 0;
+            const skillPresets = skill.preset_ids
+              .map((id) => presetById.get(id))
+              .filter((preset): preset is Preset => Boolean(preset));
+            const visiblePresets = skillPresets.slice(0, 2);
+            const extraPresetCount = skillPresets.length - visiblePresets.length;
             const badge = statusBadge(skill);
             const hasUpdate =
               skill.update_status === "update_available" && canRefresh(skill);
@@ -1613,22 +1261,11 @@ export function MySkills() {
 
             if (viewMode === "grid") {
               return (
-                <SortableSkillItem
-                  key={row.rowKey}
-                  id={skill.id}
-                  disabled={!canDrag}
-                  className={
-                    tagEditSkillId === skill.id || menuSkillId === skill.id
-                      ? "relative z-30"
-                      : undefined
-                  }
-                  handleTitle={t("mySkills.dragToReorder")}
-                  handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 focus:opacity-100 active:cursor-grabbing"
-                >
-                {(dragHandle) => (
                 <div
+                  key={row.rowKey}
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    (tagEditSkillId === skill.id || menuSkillId === skill.id) && "z-30",
                     isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
                   )}
                   onClick={() =>
@@ -1642,26 +1279,22 @@ export function MySkills() {
                   )}
 
                   <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-1.5">
-                    {/* Fixed-width slot: status dot / drag handle on hover / checkbox in multi-select */}
+                    {/* Fixed-width slot: real deployment status dot / checkbox in multi-select */}
                     <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
                       {isMultiSelect ? (
                         selectedIds.has(skill.id)
                           ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
                           : <Square className="h-3.5 w-3.5 text-faint" />
                       ) : (
-                        <>
-                          <span
-                            className={cn(
-                              "h-2 w-2 rounded-full transition-opacity",
-                              canDrag && "group-hover:opacity-0",
-                              enabledInPreset
-                                ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
-                                : "bg-surface-active"
-                            )}
-                            title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
-                          />
-                          {dragHandle}
-                        </>
+                        <span
+                          className={cn(
+                            "h-2 w-2 rounded-full",
+                            isDeployed
+                              ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
+                              : "bg-surface-active"
+                          )}
+                          title={isDeployed ? t("mySkills.deployedStatus") : t("mySkills.undeployedStatus")}
+                        />
                       )}
                     </div>
                     <h3
@@ -1682,25 +1315,17 @@ export function MySkills() {
                       </button>
                     )}
                     {!isMultiSelect && (
-                      <>
-                        <CardActionMenu
-                          label={t("mySkills.moreActions")}
-                          onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
-                          className={cn(
-                            "transition-opacity",
-                            menuSkillId === skill.id
-                              ? "opacity-100"
-                              : "opacity-0 group-hover:opacity-100"
-                          )}
-                          actions={skillMenuActions(skill)}
-                        />
-                        <ToggleSwitch
-                          checked={enabledInPreset}
-                          disabled={!viewedPreset}
-                          onChange={() => handleTogglePreset(skill)}
-                          title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
-                        />
-                      </>
+                      <CardActionMenu
+                        label={t("mySkills.moreActions")}
+                        onOpenChange={(open) => setMenuSkillId(open ? skill.id : null)}
+                        className={cn(
+                          "transition-opacity",
+                          menuSkillId === skill.id
+                            ? "opacity-100"
+                            : "opacity-0 group-hover:opacity-100"
+                        )}
+                        actions={skillMenuActions(skill)}
+                      />
                     )}
                   </div>
 
@@ -1770,13 +1395,26 @@ export function MySkills() {
                         {sourceIcon(skill.source_type)}
                         {sourceTypeLabel(skill)}
                       </span>
-                      {enabledInPreset && (
-                        <>
-                          <span className="text-faint">·</span>
-                          <span className="truncate text-[12px] font-medium text-amber-600 dark:text-amber-400/80">
-                            {viewedPresetName}
-                          </span>
-                        </>
+                      {visiblePresets.length > 0 && (
+                        <div className="flex min-w-0 items-center gap-1">
+                          {visiblePresets.map((preset) => (
+                            <span
+                              key={preset.id}
+                              title={preset.name}
+                              className="max-w-[84px] truncate rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-secondary"
+                            >
+                              {preset.name}
+                            </span>
+                          ))}
+                          {extraPresetCount > 0 && (
+                            <span
+                              title={skillPresets.map((p) => p.name).join(", ")}
+                              className="shrink-0 rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums"
+                            >
+                              +{extraPresetCount}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                     <SyncDots
@@ -1793,24 +1431,15 @@ export function MySkills() {
                     />
                   </div>
                 </div>
-                )}
-                </SortableSkillItem>
               );
             }
 
             return (
-              <SortableSkillItem
-                key={row.rowKey}
-                id={skill.id}
-                disabled={!canDrag}
-                className={menuSkillId === skill.id ? "relative z-30" : undefined}
-                handleTitle={t("mySkills.dragToReorder")}
-                handleClassName="absolute inset-0 flex cursor-grab items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:text-muted group-hover:opacity-100 focus:opacity-100 active:cursor-grabbing"
-              >
-              {(dragHandle) => (
               <div
+                key={row.rowKey}
                 className={cn(
                   "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  menuSkillId === skill.id && "z-30",
                   isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
                 )}
                 onClick={() =>
@@ -1822,26 +1451,22 @@ export function MySkills() {
                     <Loader2 className="h-5 w-5 animate-spin text-muted" />
                   </div>
                 )}
-                {/* Same fixed slot as the grid card: status dot / drag handle / checkbox */}
+                {/* Same fixed slot as the grid card: real deployment dot / checkbox */}
                 <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
                   {isMultiSelect ? (
                     selectedIds.has(skill.id)
                       ? <SquareCheck className="h-3.5 w-3.5 text-accent" />
                       : <Square className="h-3.5 w-3.5 text-faint" />
                   ) : (
-                    <>
-                      <span
-                        className={cn(
-                          "h-2 w-2 rounded-full transition-opacity",
-                          canDrag && "group-hover:opacity-0",
-                          enabledInPreset
-                            ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
-                            : "bg-surface-active"
-                        )}
-                        title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.notInPreset")}
-                      />
-                      {dragHandle}
-                    </>
+                    <span
+                      className={cn(
+                        "h-2 w-2 rounded-full",
+                        isDeployed
+                          ? "bg-accent-light shadow-[0_0_0_3px_var(--color-accent-bg)]"
+                          : "bg-surface-active"
+                      )}
+                      title={isDeployed ? t("mySkills.deployedStatus") : t("mySkills.undeployedStatus")}
+                    />
                   )}
                 </div>
 
@@ -1868,6 +1493,23 @@ export function MySkills() {
                       {tag}
                     </span>
                   ))}
+                  {visiblePresets.map((preset) => (
+                    <span
+                      key={preset.id}
+                      title={preset.name}
+                      className="max-w-[84px] truncate rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-secondary"
+                    >
+                      {preset.name}
+                    </span>
+                  ))}
+                  {extraPresetCount > 0 && (
+                    <span
+                      title={skillPresets.map((p) => p.name).join(", ")}
+                      className="shrink-0 rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums"
+                    >
+                      +{extraPresetCount}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2.5">
@@ -1916,11 +1558,6 @@ export function MySkills() {
                     {sourceIcon(skill.source_type)}
                     {sourceTypeLabel(skill)}
                   </span>
-                  {enabledInPreset && (
-                    <span className="text-[13px] font-medium text-amber-600 dark:text-amber-400/80">
-                      {viewedPresetName}
-                    </span>
-                  )}
                 </div>
 
                 {isMissingLocalSource && !isMultiSelect && (
@@ -1955,22 +1592,12 @@ export function MySkills() {
                       )}
                       actions={skillMenuActions(skill)}
                     />
-                    <ToggleSwitch
-                      checked={enabledInPreset}
-                      disabled={!viewedPreset}
-                      onChange={() => handleTogglePreset(skill)}
-                      title={enabledInPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
-                    />
                   </div>
                 )}
               </div>
-              )}
-              </SortableSkillItem>
             );
           })}
         </div>
-          </SortableContext>
-        </DndContext>
       )}
 
       <SkillDetailPanel
@@ -1978,15 +1605,9 @@ export function MySkills() {
         skill={selectedSkill}
         onClose={closeSkillDetail}
         tools={tools}
-        toolToggles={toolToggles}
-        togglingTool={togglingToolKey}
-        onToggleTool={handleToggleSkillTool}
-        isActivePreset={Boolean(viewedPreset && viewedPreset.id === activePreset?.id)}
+        presets={presets}
         projects={projects}
         onProjectsChanged={refreshProjects}
-        viewedPresetName={viewedPreset ? viewedPresetName : null}
-        inViewedPreset={Boolean(viewedPreset && selectedSkill?.preset_ids.includes(viewedPreset.id))}
-        onTogglePreset={selectedSkill && viewedPreset ? () => { void handleTogglePreset(selectedSkill); } : undefined}
         menuActions={selectedSkill ? skillMenuActions(selectedSkill) : undefined}
         canRefresh={selectedSkill ? canRefresh(selectedSkill) : false}
         refreshLabel={selectedSkill ? refreshLabel(selectedSkill) : undefined}
@@ -2016,18 +1637,7 @@ export function MySkills() {
         )}
         confirmLabel={t("mySkills.updateActions.removalConfirm")}
         onClose={() => setPendingRemoval(null)}
-        onConfirm={async () => {
-          const target = pendingRemoval?.skill;
-          const approval = pendingRemoval?.approval ?? undefined;
-          const relinkSource = pendingRemoval?.relinkSource;
-          setPendingRemoval(null);
-          if (!target) return;
-          if (relinkSource) {
-            await handleRelinkSource(target, relinkSource, approval);
-          } else {
-            await handleRefreshSkill(target, approval);
-          }
-        }}
+        onConfirm={confirmPendingRemoval}
       />
       <ConfirmDialog
         open={batchDeleteConfirm}

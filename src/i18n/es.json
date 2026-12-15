@@ -313,9 +313,7 @@
     "enabledButton": "Habilitado",
     "enabledInPreset": "Agregado al preset actual",
     "filters": {
-      "all": "Todos",
-      "available": "Disponibles",
-      "enabled": "Habilitados"
+      "all": "Todos"
     },
     "gitConfigEntry": "Configuración de sincronización",
     "gitCurrentVersionRestored": "Actual: restaurado desde {{tag}}",

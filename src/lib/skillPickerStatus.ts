@@ -16,11 +16,23 @@ export interface ProjectPickerContext {
   dirNameMapError: boolean;
 }
 
-export type PickerContext = GlobalPickerContext | ProjectPickerContext;
+export interface PresetPickerContext {
+  kind: "preset";
+  memberSkillIds: Set<string>;
+}
+
+export type PickerContext =
+  | GlobalPickerContext
+  | ProjectPickerContext
+  | PresetPickerContext;
 
 export function classifySkill(skill: ManagedSkill, ctx: PickerContext): PickerStatus {
   if (ctx.kind === "global") {
     return ctx.installedSkillIds.has(skill.id) ? "installed" : "available";
+  }
+
+  if (ctx.kind === "preset") {
+    return ctx.memberSkillIds.has(skill.id) ? "installed" : "available";
   }
 
   if (ctx.selectedAgents.length === 0) return "unavailable";

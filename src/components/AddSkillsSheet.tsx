@@ -37,6 +37,7 @@ import { PresetPicker, type PresetFilterCandidate } from "./PresetPicker";
 import { SourcePicker } from "./SourcePicker";
 import { TagFilterPills } from "./TagFilterPills";
 import { channelLabel, channelsForSkills } from "../lib/skillChannels";
+import { getPresetIconOption } from "../lib/presetIcons";
 import { buildSourceGroups, getSkillSourceInfo, sourceCandidates } from "../lib/skillSource";
 
 const VISIBLE_TARGET_ICON_LIMIT = 5;
@@ -72,14 +73,19 @@ export interface ProjectSheetTarget {
   onPersistLastUsed: (agents: string[]) => void;
 }
 
+export interface PresetSheetTarget {
+  kind: "preset";
+  preset: Preset;
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
-  target: GlobalSheetTarget | ProjectSheetTarget;
+  target: GlobalSheetTarget | ProjectSheetTarget | PresetSheetTarget;
   managedSkills: ManagedSkill[];
   /** Optional preset list override (falls back to AppContext presets when omitted). */
   presets?: Preset[];
-  /** Called after one or more skills successfully installed. */
+  /** Called after one or more skills successfully installed or added. */
   onInstalled: () => Promise<void> | void;
 }
 
@@ -165,6 +171,16 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
         installedSkillIds: target.installedSkillIds,
       };
     }
+    if (target.kind === "preset") {
+      return {
+        kind: "preset",
+        memberSkillIds: new Set(
+          managedSkills
+            .filter((s) => s.preset_ids.includes(target.preset.id))
+            .map((s) => s.id)
+        ),
+      };
+    }
     return {
       kind: "project",
       selectedAgents,
@@ -173,7 +189,7 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
       dirNameMap,
       dirNameMapError,
     };
-  }, [target, selectedAgents, dirNameMap, dirNameMapError]);
+  }, [target, managedSkills, selectedAgents, dirNameMap, dirNameMapError]);
 
   const allTags = useMemo(() => {
     const tags = new Set<string>();
@@ -228,13 +244,14 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
       }
     }
     return presets
+      .filter((preset) => target.kind !== "preset" || preset.id !== target.preset.id)
       .map((preset) => ({
         id: preset.id,
         name: preset.name,
         count: counts.get(preset.id) ?? 0,
       }))
       .filter((candidate) => candidate.count > 0);
-  }, [filtered, sourceSelection, presets]);
+  }, [filtered, sourceSelection, presets, target]);
 
   const visible = useMemo(
     () =>
@@ -456,6 +473,11 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
 
   const ctaLabel = (() => {
     const count = selectableSelected.length;
+    if (target.kind === "preset") {
+      return count === 0
+        ? t("presetDetail.addSheet.ctaEmpty", { preset: target.preset.name })
+        : t("presetDetail.addSheet.cta", { count, preset: target.preset.name });
+    }
     if (target.kind === "global") {
       return count === 0
         ? t("addFromLibrary.ctaEmpty", { agent: target.agentDisplayName })
@@ -476,6 +498,19 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
     let failed = 0;
     const failures: string[] = [];
     try {
+      if (target.kind === "preset") {
+        await api.setPresetSkillsBatch(target.preset.id, selectableSelected, true);
+        toast.success(
+          t("presetDetail.addSheet.toastAdded", {
+            count: selectableSelected.length,
+            preset: target.preset.name,
+          })
+        );
+        setSelectedIds(new Set());
+        await onInstalled();
+        onClose();
+        return;
+      }
       if (target.kind === "global") {
         for (const id of selectableSelected) {
           try {
@@ -534,6 +569,29 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
   };
 
   const targetSummary = (() => {
+    if (target.kind === "preset") {
+      const presetIcon = getPresetIconOption(target.preset);
+      const PresetIcon = presetIcon.icon;
+      return (
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-[12px] text-muted">
+            <span className="shrink-0">{t("addFromLibrary.targetLabel")}</span>
+            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-[12px] font-medium text-secondary">
+              <span
+                className={cn(
+                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-full",
+                  presetIcon.colorClass
+                )}
+              >
+                <PresetIcon className="h-3 w-3" />
+              </span>
+              <span className="truncate">{target.preset.name}</span>
+            </span>
+          </div>
+          <p className="text-[11px] text-muted">{t("presetDetail.addSheet.curationHint")}</p>
+        </div>
+      );
+    }
     if (target.kind === "global") {
       return (
         <div className="flex items-center gap-2 text-[12px] text-muted">
@@ -656,6 +714,15 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
     );
   })();
 
+  const rowStatusLabelOverride =
+    target.kind === "preset"
+      ? { installed: t("presetDetail.addSheet.inPreset") }
+      : undefined;
+  const rowTooltipOverride =
+    target.kind === "preset"
+      ? { installed: t("presetDetail.addSheet.inPresetTooltip") }
+      : undefined;
+
   return (
     <div className="fixed inset-0 z-50">
       <div
@@ -666,7 +733,9 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border-subtle px-5 py-4">
           <div className="min-w-0 flex-1">
             <h2 className="text-[14px] font-semibold text-primary">
-              {t("addFromLibrary.title")}
+              {target.kind === "preset"
+                ? t("presetDetail.addSheet.title")
+                : t("addFromLibrary.title")}
             </h2>
             <div className="mt-2">{targetSummary}</div>
           </div>
@@ -813,6 +882,8 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
                             sourceLabel={sourceLabel(skill.source_type)}
                             selected={selectedIds.has(skill.id)}
                             onToggle={handleRowClick(skill.id)}
+                            statusLabelOverride={rowStatusLabelOverride}
+                            tooltipOverride={rowTooltipOverride}
                           />
                         );
                       })}
@@ -834,6 +905,8 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
                     sourceLabel={sourceLabel(skill.source_type)}
                     selected={selectedIds.has(skill.id)}
                     onToggle={handleRowClick(skill.id)}
+                    statusLabelOverride={rowStatusLabelOverride}
+                    tooltipOverride={rowTooltipOverride}
                   />
                 );
               })}

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../utils";
-import type { ManagedSkill, Preset } from "../lib/tauri";
+import type { ManagedSkill } from "../lib/tauri";
 import type { SkillGroup } from "../lib/skillGroups";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 
@@ -25,9 +25,6 @@ interface Props {
   isMultiSelect: boolean;
   selectedIds: ReadonlySet<string>;
   onToggleGroupSelect: (skillIds: string[], select: boolean) => void;
-  viewedPreset: Preset | null;
-  presetToggling?: boolean;
-  onToggleGroupPreset: (skillIds: string[], add: boolean) => void;
   onSyncGroupToAgents: (skills: ManagedSkill[]) => void;
   onEditGroupTags: (skills: ManagedSkill[]) => void;
   onSaveGroupAsPreset: (suggestedName: string, skills: ManagedSkill[]) => void;
@@ -46,9 +43,6 @@ export function SkillGroupHeader({
   isMultiSelect,
   selectedIds,
   onToggleGroupSelect,
-  viewedPreset,
-  presetToggling = false,
-  onToggleGroupPreset,
   onSyncGroupToAgents,
   onEditGroupTags,
   onSaveGroupAsPreset,
@@ -82,34 +76,6 @@ export function SkillGroupHeader({
   );
   const allSelected = total > 0 && selectedCount === total;
   const someSelected = selectedCount > 0 && selectedCount < total;
-
-  const { inPresetCount, missingIds } = useMemo(() => {
-    if (!viewedPreset) return { inPresetCount: 0, missingIds: [] as string[] };
-    const missing: string[] = [];
-    let count = 0;
-    for (const skill of uniqueSkills) {
-      if (skill.preset_ids.includes(viewedPreset.id)) {
-        count += 1;
-      } else {
-        missing.push(skill.id);
-      }
-    }
-    return { inPresetCount: count, missingIds: missing };
-  }, [uniqueSkills, viewedPreset]);
-
-  const allInPreset = Boolean(viewedPreset) && total > 0 && inPresetCount === total;
-  const someInPreset = Boolean(viewedPreset) && inPresetCount > 0 && inPresetCount < total;
-
-  // Tri-state preset toggle: partial or empty fills missing skills (e.g. 4/12 -> 12/12);
-  // full removes all visible skills in the group (12/12 -> 0/12).
-  const handlePresetToggleClick = () => {
-    if (!viewedPreset || total === 0 || presetToggling) return;
-    if (inPresetCount < total) {
-      onToggleGroupPreset(missingIds, true);
-    } else {
-      onToggleGroupPreset(uniqueIds, false);
-    }
-  };
 
   const menuActions: CardAction[] = [
     {
@@ -208,36 +174,6 @@ export function SkillGroupHeader({
 
       {!isMultiSelect && (
         <div className="flex shrink-0 items-center gap-1.5">
-          {viewedPreset && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allInPreset ? true : someInPreset ? "mixed" : false}
-              disabled={presetToggling || total === 0}
-              onClick={handlePresetToggleClick}
-              title={
-                allInPreset
-                  ? t("mySkills.groupHeader.presetRemoveAll", {
-                      preset: viewedPreset.name,
-                      count: total,
-                    })
-                  : t("mySkills.groupHeader.presetFillAll", {
-                      preset: viewedPreset.name,
-                      count: missingIds.length,
-                    })
-              }
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors disabled:opacity-50",
-                allInPreset
-                  ? "border-accent-border bg-accent-bg text-accent-light hover:bg-accent-bg/80"
-                  : someInPreset
-                    ? "border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
-                    : "border-border-subtle bg-surface text-muted hover:bg-surface-hover hover:text-secondary"
-              )}
-            >
-              <span>{inPresetCount}/{total}</span>
-            </button>
-          )}
           <CardActionMenu
             label={t("mySkills.groupHeader.actions", { name: label })}
             actions={menuActions}

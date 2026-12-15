@@ -158,7 +158,7 @@
       "repoLabel": "Repository name",
       "connect": "Connect",
       "connecting": "Connecting…",
-      "connectedRestored": "Connected — existing backup restored.",
+      "connectedRestored": "Connected — backup restored to your Central Library. Deploy to agents from a Global Workspace or Preset.",
       "repoCreated": "Created private repository {{repo}}.",
       "tokenHint": "Create a token on GitHub (repo scope, pre-filled)",
       "errorToken": "GitHub rejected the token. Check that it hasn't expired and was copied completely.",
@@ -230,7 +230,7 @@
     "startFresh": "Start Fresh",
     "restore": "Connect & Restore",
     "restoring": "Restoring…",
-    "restoreSuccess": "Backup restored — your skills are ready.",
+    "restoreSuccess": "Backup restored to your Central Library. Deploy to agents from a Global Workspace or Preset.",
     "hint": "You can connect or restore a backup at any time from the Backup page in the sidebar."
   },
   "mySkills": {
@@ -285,6 +285,8 @@
     "targetClickUninstall": "Click to uninstall",
     "targetInstalled": "{{name}} installed to {{agent}}",
     "targetUninstalled": "{{name}} uninstalled from {{agent}}",
+    "deployedStatus": "Deployed to at least one agent",
+    "undeployedStatus": "Not deployed to any agent",
     "gitRepoSync": "Sync",
     "gitRepoSyncing": "Syncing…",
     "gitRepoSynced": "Synced",
@@ -311,7 +313,7 @@
     "gitVersionRestoring": "Restoring…",
     "gitVersionRestoreTitle": "Restore Snapshot",
     "gitVersionRestoreConfirm": "Restore skill library to {{tag}}? This creates a new restore commit and keeps current history.",
-    "gitVersionRestoreSuccess": "Restored to {{tag}}",
+    "gitVersionRestoreSuccess": "Restored {{tag}} to your Central Library. Deploy to agents from a Global Workspace or Preset.",
     "gitVersionRestoreNeedSync": "Restore is local for now. Run Sync to Git to share it with remote.",
     "gitCurrentVersionSnapshot": "Current: {{tag}}",
     "gitCurrentVersionRestored": "Current: restored from {{tag}}",
@@ -331,6 +333,8 @@
     "sourceRevision": "Revision",
     "docTabs": {
       "local": "Local",
+      "agentCopy": "Agent Copy",
+      "localDiff": "Local vs. Library",
       "diff": "Diff",
       "source": "Source",
       "files": "Files"
@@ -396,8 +400,14 @@
     "gitConfigEntry": "Sync Config",
     "filters": {
       "all": "All",
-      "enabled": "Enabled",
-      "available": "Available"
+      "deployed": "Deployed",
+      "undeployed": "Undeployed"
+    },
+    "sort": {
+      "label": "Sort skills",
+      "name": "Name (A–Z)",
+      "updated": "Recently Updated",
+      "deployed": "Deployed First"
     },
     "sourceFilter": {
       "all": "All Sources",
@@ -495,7 +505,14 @@
     },
     "detail": {
       "preset": "Preset",
-      "agents": "Agents",
+      "presets": "Presets",
+      "newPreset": "New Preset",
+      "noPresets": "No presets yet",
+      "createPresetSubtitle": "Create a preset and add \"{{name}}\" to it.",
+      "createdAndAddedToPreset": "Created \"{{preset}}\" and added \"{{name}}\"",
+      "agents": "Global Agents",
+      "noAgents": "No agents configured",
+      "noProjects": "No linked project workspaces yet",
       "deployedTo": "Deployed to",
       "source": "Source",
       "neverChecked": "Not checked yet",
@@ -850,7 +867,7 @@
     "gitPullSuccess": "Pulled latest changes",
     "gitCloneFrom": "Clone from Remote",
     "gitCloning": "Cloning…",
-    "gitCloneSuccess": "Cloned remote repository",
+    "gitCloneSuccess": "Cloned backup to your Central Library. Deploy to agents from a Global Workspace or Preset.",
     "gitNoChanges": "No uncommitted changes",
     "gitHasChanges": "Uncommitted changes",
     "gitAhead": "{{count}} ahead",
@@ -950,7 +967,8 @@
     "groupAvailableSummary": "{{selected}}/{{available}} available",
     "presetPicker": {
       "label": "Preset",
-      "clear": "Clear preset filter"
+      "clear": "Clear preset filter",
+      "unassigned": "Unassigned"
     },
     "errors": {
       "noTarget": "Select at least one target agent"
@@ -982,6 +1000,37 @@
     "deleted": "Preset deleted",
     "created": "Preset created",
     "switched": "Switched to \"{{name}}\""
+  },
+  "presetDetail": {
+    "memberCount": "{{count}} skill(s)",
+    "addSkills": "Add Skills",
+    "deployAction": "Deploy…",
+    "coverageLabel": "Agent coverage",
+    "searchPlaceholder": "Search skills in this preset...",
+    "gridView": "Grid view",
+    "listView": "List view",
+    "emptyTitle": "No skills in this preset yet",
+    "emptyDesc": "Add skills from your Central Library to curate this preset. Editing membership never touches disk.",
+    "removeFromPreset": "Remove from Preset",
+    "removedFromPreset": "Removed \"{{name}}\" from {{preset}}",
+    "addedToPreset": "Added \"{{name}}\" to {{preset}}",
+    "addSheet": {
+      "title": "Add Skills to Preset",
+      "curationHint": "Pure curation — adding skills here does not deploy them to agents.",
+      "inPreset": "In Preset",
+      "inPresetTooltip": "Already in this Preset",
+      "ctaEmpty": "Pick skills to add to {{preset}}",
+      "cta": "Add {{count}} to {{preset}}",
+      "toastAdded": "Added {{count}} skill(s) to {{preset}}"
+    },
+    "deployDialog": {
+      "title": "Deploy \"{{preset}}\"",
+      "description": "Choose target global agents to deploy all {{count}} skill(s) in this preset, or undeploy them from selected agents.",
+      "deploy": "Deploy to Selected ({{count}})",
+      "undeploy": "Undeploy from Selected ({{count}})",
+      "deployedToast": "Deployed {{count}} target(s) for \"{{preset}}\"",
+      "undeployedToast": "Undeployed {{count}} target(s) for \"{{preset}}\""
+    }
   },
   "platform": {
     "fileManager": {
@@ -1202,6 +1251,7 @@
       "empty": "No local skills found",
       "summary": "{{total}} / {{managed}} managed / {{synced}} in sync",
       "upload": "Upload",
+      "importToLibrary": "Import to Central Library",
       "pull": "Pull",
       "removeManaged": "Remove from agent",
       "deleteLocal": "Delete local skill",

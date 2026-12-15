@@ -7,7 +7,6 @@ use tauri::{AppHandle, State};
 
 use crate::core::error::AppError;
 use crate::core::scenario_service;
-use crate::core::scenario_service::sync_scenario_skills;
 use crate::core::skill_store::SkillStore;
 use crate::core::sync_engine;
 use crate::core::timing::should_log_first_or_slow;
@@ -32,11 +31,6 @@ pub struct ToolInfoDto {
     pub has_project_path_override: bool,
     pub category: ToolCategory,
     pub icon: Option<String>,
-}
-
-/// Sync active scenario skills to a single tool.
-fn sync_active_scenario_to_tool(store: &SkillStore, tool_key: &str) {
-    scenario_service::sync_active_scenario_to_tool(store, tool_key)
 }
 
 /// Remove all synced skill files and target records for a given tool.
@@ -72,12 +66,31 @@ fn release_tool_targets(store: &SkillStore, tool_key: &str, new_dir: Option<&Pat
 }
 
 fn reconcile_tool_sync_after_path_change(store: &SkillStore, tool_key: &str) {
-    // Release the deployments at the old path, then re-sync to the current one.
+    // Capture only the skills already deployed to this tool before releasing
+    // the old-path targets, then redeploy just those skills to the new path.
+    let previously_deployed_skill_ids: Vec<String> = store
+        .get_all_targets()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|target| target.tool == tool_key)
+        .map(|target| target.skill_id)
+        .collect();
     let new_dir = tool_adapters::find_adapter_with_store(store, tool_key).map(|a| a.skills_dir());
     release_tool_targets(store, tool_key, new_dir.as_deref());
     let disabled = get_disabled_tools(store);
     if !disabled.contains(&tool_key.to_string()) {
-        sync_active_scenario_to_tool(store, tool_key);
+        for skill_id in previously_deployed_skill_ids {
+            if let Err(err) = scenario_service::sync_single_skill_to_tool(
+                store,
+                &skill_id,
+                tool_key,
+                scenario_service::DeployIntent::Managed,
+            ) {
+                log::warn!(
+                    "reconcile redeploy skipped skill '{skill_id}' on tool '{tool_key}': {err}"
+                );
+            }
+        }
     }
 }
 
@@ -155,7 +168,6 @@ pub fn set_tool_enabled_internal(
     if enabled {
         disabled.retain(|item| item != key);
         set_disabled_tools(store, &disabled)?;
-        sync_active_scenario_to_tool(store, key);
         Ok(())
     } else {
         if !disabled.iter().any(|item| item == key) {
@@ -176,19 +188,6 @@ pub async fn set_all_tools_enabled(
     let result = tauri::async_runtime::spawn_blocking(move || {
         if enabled {
             set_disabled_tools(&store, &[])?;
-            // Re-sync active scenario skills to all (now-enabled) installed tools
-            if let Ok(Some(active_id)) = store.get_active_scenario_id() {
-                // Enabling the tools succeeded either way; a target we may not
-                // replace is reported, not fatal (#363).
-                match sync_scenario_skills(&store, &active_id) {
-                    Ok(refusals) => {
-                        for refusal in refusals {
-                            log::warn!("enable-all-tools sync skipped a target: {refusal}");
-                        }
-                    }
-                    Err(e) => log::warn!("enable-all-tools sync failed: {e}"),
-                }
-            }
             Ok(())
         } else {
             let adapters = tool_adapters::all_tool_adapters(&store);
@@ -696,7 +695,7 @@ mod tests {
         store.add_skill_to_scenario("active", "first").unwrap();
         store.add_skill_to_scenario("active", "second").unwrap();
 
-        sync_active_scenario_to_tool(&store, "test_agent");
+        scenario_service::sync_scenario_skills(&store, "active").unwrap();
 
         assert_eq!(
             fs::read_to_string(target_base.join("skill123/unique.txt")).unwrap(),
@@ -881,7 +880,13 @@ mod tests {
             .insert_skill(&sample_skill("a", "skill-a", &source))
             .unwrap();
         store.add_skill_to_scenario("active", "a").unwrap();
-        sync_active_scenario_to_tool(&store, "test_agent");
+        scenario_service::sync_single_skill_to_tool(
+            &store,
+            "a",
+            "test_agent",
+            scenario_service::DeployIntent::Managed,
+        )
+        .unwrap();
 
         let old_copy = old_base.join("skill-a");
         if mode == "copy" {
@@ -1010,7 +1015,13 @@ mod tests {
             .insert_skill(&sample_skill("b", "skill-b", &source_b))
             .unwrap();
         moved.store.add_skill_to_scenario("active", "b").unwrap();
-        sync_active_scenario_to_tool(&moved.store, "test_agent");
+        scenario_service::sync_single_skill_to_tool(
+            &moved.store,
+            "b",
+            "test_agent",
+            scenario_service::DeployIntent::Managed,
+        )
+        .unwrap();
         // Re-syncing at the same path replaces the copy, so the user's edit
         // has to come after it. That replacement is a separate, known gap.
         fs::write(moved.old_copy.join("notes.md"), "edited by the user").unwrap();
@@ -1064,7 +1075,13 @@ mod tests {
     fn edited_copy() -> MovedTool {
         let deployed = deploy_before_the_move("copy");
         set_library_hash(&deployed);
-        sync_active_scenario_to_tool(&deployed.store, "test_agent");
+        scenario_service::sync_single_skill_to_tool(
+            &deployed.store,
+            "a",
+            "test_agent",
+            scenario_service::DeployIntent::Managed,
+        )
+        .unwrap();
         fs::write(
             deployed.old_copy.join("SKILL.md"),
             "edited in the agent's copy",
@@ -1203,5 +1220,86 @@ mod tests {
                 "{name} did not deliver the library change"
             );
         }
+    }
+
+    #[test]
+    fn enabling_tool_does_not_auto_deploy_active_scenario_skills() {
+        let tmp = tempdir().unwrap();
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+        let source_base = tmp.path().join("central");
+        let target_base = tmp.path().join("agent-skills");
+        fs::create_dir_all(&source_base).unwrap();
+        fs::create_dir_all(&target_base).unwrap();
+        configure_single_custom_tool(&store, &target_base);
+        set_disabled_tools(&store, &["test_agent".to_string()]).unwrap();
+
+        let source = write_skill_dir(&source_base, "skill-a", "library");
+        store
+            .insert_skill(&sample_skill("a", "skill-a", &source))
+            .unwrap();
+        store
+            .insert_scenario(&sample_scenario("active", "Active"))
+            .unwrap();
+        store.add_skill_to_scenario("active", "a").unwrap();
+        store.set_active_scenario("active").unwrap();
+
+        set_tool_enabled_internal(&store, "test_agent", true).unwrap();
+
+        assert!(
+            !target_base.join("skill-a").exists(),
+            "enabling a tool must not deploy active preset skills implicitly"
+        );
+        assert!(store.get_all_targets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn moving_tool_path_migrates_only_previously_deployed_skills() {
+        let _lock = central_repo::test_base_dir_lock();
+        let tmp = tempdir().unwrap();
+        central_repo::set_test_base_dir_override(Some(tmp.path().join("library")));
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+        let source_base = tmp.path().join("central");
+        let old_base = tmp.path().join("old-skills");
+        let new_base = tmp.path().join("new-skills");
+        for dir in [&source_base, &old_base, &new_base] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        configure_single_custom_tool(&store, &old_base);
+
+        let src_a = write_skill_dir(&source_base, "skill-a", "a");
+        let src_b = write_skill_dir(&source_base, "skill-b", "b");
+        store
+            .insert_skill(&sample_skill("a", "skill-a", &src_a))
+            .unwrap();
+        store
+            .insert_skill(&sample_skill("b", "skill-b", &src_b))
+            .unwrap();
+        store
+            .insert_scenario(&sample_scenario("active", "Active"))
+            .unwrap();
+        store.add_skill_to_scenario("active", "a").unwrap();
+        store.add_skill_to_scenario("active", "b").unwrap();
+        store.set_active_scenario("active").unwrap();
+
+        // Only skill-a was explicitly deployed before the path change.
+        scenario_service::sync_single_skill_to_tool(
+            &store,
+            "a",
+            "test_agent",
+            scenario_service::DeployIntent::Managed,
+        )
+        .unwrap();
+
+        apply_tool_skills_dir(&store, "test_agent", &new_base.to_string_lossy()).unwrap();
+
+        assert!(
+            new_base.join("skill-a").exists(),
+            "previously deployed skill must move to new path"
+        );
+        assert!(
+            !new_base.join("skill-b").exists(),
+            "undeployed active-preset skill must not be pulled along on path change"
+        );
+        central_repo::set_test_base_dir_override(None);
     }
 }

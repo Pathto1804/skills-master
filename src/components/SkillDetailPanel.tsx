@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Binary,
+  Check,
   CloudOff,
   Copy,
+  Download,
   FileQuestion,
   FileText,
   FileWarning,
@@ -13,9 +15,12 @@ import {
   Github,
   Globe,
   HardDrive,
+  Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
   SquareTerminal,
+  Upload,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -23,55 +28,75 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { cn, compactHomePath } from "../utils";
 import { getErrorMessage } from "../lib/error";
+import { getLocalStatusMeta } from "../lib/localSkillStatus";
 import {
+  addSkillToPreset,
+  createPreset,
+  getGlobalLocalSkillDocument,
   getSkillDocument,
   getSourceSkillDocument,
   getSkillSourceDiff,
   listSkillFiles,
   readSkillFile,
+  removeSkillFromPreset,
   revealSkillFolder,
+  syncSkillToTool,
+  unsyncSkillFromTool,
   type ManagedSkill,
+  type Preset,
   type Project,
+  type ProjectSkill,
+  type ProjectSkillDocument,
   type SkillDocument,
   type SkillFile,
   type SkillFileContent,
   type SourceSkillDocument,
   type SkillSourceDiff,
-  type SkillToolToggle,
   type ToolInfo,
 } from "../lib/tauri";
+import { useOptionalApp } from "../context/AppContext";
 import { SkillSourceDiffViewer } from "./SkillSourceDiffViewer";
+import { DocumentDiffViewer } from "./DocumentDiffViewer";
 import { DetailSheet } from "./DetailSheet";
 import { SkillMarkdown } from "./SkillMarkdown";
 import { AgentToggleSection, type AgentToggleItem } from "./AgentToggleSection";
 import { SkillProjectsSection } from "./SkillProjectsSection";
-import { SyncDots } from "./SyncDots";
 import { SegmentedTabs, type SegmentedTab } from "./SegmentedTabs";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
+import { CreatePresetDialog } from "./CreatePresetDialog";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
-import { ToggleSwitch } from "./ToggleSwitch";
 
-type ContentTab = "local" | "diff" | "source" | "files";
+type ContentTab = "local" | "workspace_local" | "workspace_diff" | "diff" | "source" | "files";
+
+export interface WorkspaceLocalContext {
+  agentKey: string;
+  agentDisplayName: string;
+  localSkill: ProjectSkill;
+  pulling?: boolean;
+  uploading?: boolean;
+  onPullFromLibrary?: () => void;
+  onUploadToLibrary?: () => void;
+}
 
 interface Props {
   skill: ManagedSkill | null;
   onClose: () => void;
   tools?: ToolInfo[];
-  toolToggles?: SkillToolToggle[] | null;
-  togglingTool?: string | null;
-  onToggleTool?: (tool: string, enabled: boolean) => void;
-  /** Whether `toolToggles` belong to the active preset, the only one that deploys. */
-  isActivePreset: boolean;
+  presets?: Preset[];
   projects?: Project[];
   onProjectsChanged?: () => void;
-  /** Name of the preset being viewed; null when none is. */
-  viewedPresetName?: string | null;
-  /** Whether the skill is in the viewed preset. */
-  inViewedPreset?: boolean;
-  /** Same as the card's switch: adds the skill to, or removes it from, the viewed preset. */
-  onTogglePreset?: () => void;
+  /** Optional override for Global Agent deployment switch; defaults to explicit syncSkillToTool / unsyncSkillFromTool. */
+  onToggleAgent?: (agentKey: string, enabled: boolean) => Promise<void> | void;
+  /** Called after an internal Global Agent deployment change finishes (success or failure). */
+  onAgentTargetsChanged?: () => Promise<void> | void;
+  /** Optional override for Preset membership toggle; defaults to pure-curation addSkillToPreset / removeSkillFromPreset. */
+  onTogglePreset?: (presetId: string, inPreset: boolean) => Promise<void> | void;
+  /** Optional override for creating a new preset and adding the skill to it. */
+  onCreatePresetAndAdd?: (name: string, description?: string, icon?: string) => Promise<void>;
+  /** Optional Global Workspace local copy overlay when opened from an agent's workspace. */
+  workspaceLocalContext?: WorkspaceLocalContext | null;
   /** The card's "…" menu, so the two never drift apart. */
   menuActions?: CardAction[];
   /** Whether the skill has a source to update or reimport from. */
@@ -97,16 +122,15 @@ export function SkillDetailPanel(props: Props) {
 function SkillDetailPanelContent({
   skill,
   onClose,
-  tools,
-  toolToggles,
-  togglingTool,
-  onToggleTool,
-  isActivePreset,
-  projects,
+  tools: toolsProp,
+  presets: presetsProp,
+  projects: projectsProp,
   onProjectsChanged,
-  viewedPresetName,
-  inViewedPreset = false,
+  onToggleAgent,
+  onAgentTargetsChanged,
   onTogglePreset,
+  onCreatePresetAndAdd,
+  workspaceLocalContext,
   menuActions,
   canRefresh,
   refreshLabel,
@@ -121,6 +145,11 @@ function SkillDetailPanelContent({
   onRemoveTag,
 }: Props & { skill: ManagedSkill }) {
   const { t, i18n } = useTranslation();
+  const app = useOptionalApp();
+  const tools = toolsProp ?? app?.tools;
+  const presets = presetsProp ?? app?.presets;
+  const projects = projectsProp ?? app?.projects ?? [];
+
   const [requestedTab, setContentTab] = useState<ContentTab>("local");
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [doc, setDoc] = useState<SkillDocument | null>(null);
@@ -130,20 +159,39 @@ function SkillDetailPanelContent({
   // (which would throw both columns back to the top). `null` = failed.
   const [sourceResult, setSourceResult] = useState<{ version: string; doc: SourceSkillDocument | null } | null>(null);
   const [diffResult, setDiffResult] = useState<{ version: string; diff: SkillSourceDiff | null } | null>(null);
+  const [workspaceLocalResult, setWorkspaceLocalResult] = useState<{
+    version: string;
+    doc: ProjectSkillDocument | null;
+  } | null>(null);
   const [filesResult, setFilesResult] = useState<{ version: string; files: SkillFile[] | null } | null>(null);
   const [fileResult, setFileResult] = useState<{
     path: string;
     content: SkillFileContent | null;
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [togglingAgent, setTogglingAgent] = useState<string | null>(null);
+  const [togglingPresetId, setTogglingPresetId] = useState<string | null>(null);
+  const [createPresetOpen, setCreatePresetOpen] = useState(false);
   const [tagEditing, setTagEditing] = useState(false);
   const [tagValue, setTagValue] = useState("");
   const localRequestIdRef = useRef(0);
   const sourceRequestedRef = useRef<string | null>(null);
   const diffRequestedRef = useRef<string | null>(null);
+  const workspaceLocalRequestedRef = useRef<string | null>(null);
   const filesRequestedRef = useRef<string | null>(null);
   const fileRequestIdRef = useRef(0);
   const skillId = skill.id;
+  const hasWorkspaceDiff = Boolean(
+    workspaceLocalContext && workspaceLocalContext.localSkill.sync_status !== "in_sync"
+  );
+  const workspaceLocalVersion = workspaceLocalContext
+    ? [
+        workspaceLocalContext.agentKey,
+        workspaceLocalContext.localSkill.relative_path,
+        workspaceLocalContext.localSkill.sync_status,
+        skill.updated_at,
+      ].join(":")
+    : "";
   const supportsSourceDiff =
     skill.source_type === "git"
     || skill.source_type === "skillssh"
@@ -151,7 +199,9 @@ function SkillDetailPanelContent({
   const contentTab: ContentTab =
     !supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source")
       ? "local"
-      : requestedTab;
+      : !hasWorkspaceDiff && (requestedTab === "workspace_local" || requestedTab === "workspace_diff")
+        ? "local"
+        : requestedTab;
   const localDocVersion = `${skill.id}:${skill.updated_at}`;
   const sourceVersion = [
     skill.id,
@@ -219,6 +269,29 @@ function SkillDetailPanelContent({
   }, [contentTab, supportsSourceDiff, skillId, sourceVersion]);
 
   useEffect(() => {
+    if (!hasWorkspaceDiff || !workspaceLocalContext) return;
+    if (contentTab !== "workspace_local" && contentTab !== "workspace_diff") return;
+    if (workspaceLocalRequestedRef.current === workspaceLocalVersion) return;
+    workspaceLocalRequestedRef.current = workspaceLocalVersion;
+    const requestedVersion = workspaceLocalVersion;
+
+    getGlobalLocalSkillDocument(
+      workspaceLocalContext.agentKey,
+      workspaceLocalContext.localSkill.relative_path
+    )
+      .then((nextDoc) => {
+        if (workspaceLocalRequestedRef.current === requestedVersion) {
+          setWorkspaceLocalResult({ version: requestedVersion, doc: nextDoc });
+        }
+      })
+      .catch(() => {
+        if (workspaceLocalRequestedRef.current === requestedVersion) {
+          setWorkspaceLocalResult({ version: requestedVersion, doc: null });
+        }
+      });
+  }, [contentTab, hasWorkspaceDiff, workspaceLocalContext, workspaceLocalVersion]);
+
+  useEffect(() => {
     if (contentTab !== "files") return;
     if (filesRequestedRef.current === localDocVersion) return;
     filesRequestedRef.current = localDocVersion;
@@ -264,23 +337,127 @@ function SkillDetailPanelContent({
   const activeDoc = doc?.skill_id === skill.id ? doc : null;
   const currentSource = sourceResult?.version === sourceVersion ? sourceResult : null;
   const currentDiff = diffResult?.version === sourceVersion ? diffResult : null;
+  const currentWorkspaceLocal =
+    workspaceLocalResult?.version === workspaceLocalVersion ? workspaceLocalResult : null;
   const activeSourceDoc = currentSource?.doc ?? null;
   const activeSourceDiff = currentDiff?.diff ?? null;
+  const activeWorkspaceLocalDoc = currentWorkspaceLocal?.doc ?? null;
   const sourceFailed = currentSource !== null && currentSource.doc === null;
   const sourceDiffFailed = currentDiff !== null && currentDiff.diff === null;
-  const toggleItems: AgentToggleItem[] = (toolToggles ?? []).map((toggle) => ({
-    key: toggle.tool,
-    displayName: toggle.display_name,
-    enabled: toggle.enabled,
-    deployed: toggle.deployed,
-    isAvailable: toggle.installed && toggle.globally_enabled,
-    disabled: !toggle.installed || !toggle.globally_enabled,
-    badgeLabel: !toggle.installed
-      ? t("mySkills.agentToggleNotInstalled")
-      : !toggle.globally_enabled
-        ? t("mySkills.agentToggleDisabledGlobally")
-        : null,
-  }));
+  const workspaceLocalFailed = currentWorkspaceLocal !== null && currentWorkspaceLocal.doc === null;
+
+  const deployedToolsSet = new Set(skill.targets.map((target) => target.tool));
+  const toolList = tools ?? [];
+  const knownToolKeys = new Set(toolList.map((tool) => tool.key));
+  const toggleItems: AgentToggleItem[] = [
+    ...toolList.map((tool) => {
+      const deployed = deployedToolsSet.has(tool.key);
+      const isAvailable = tool.installed && tool.enabled;
+      return {
+        key: tool.key,
+        displayName: tool.display_name,
+        enabled: deployed,
+        deployed,
+        isAvailable,
+        disabled: !isAvailable && !deployed,
+        badgeLabel: !tool.installed
+          ? t("mySkills.agentToggleNotInstalled")
+          : !tool.enabled
+            ? t("mySkills.agentToggleDisabledGlobally")
+            : null,
+      };
+    }),
+    ...skill.targets
+      .filter((target) => !knownToolKeys.has(target.tool))
+      .map((target) => ({
+        key: target.tool,
+        displayName: target.tool,
+        enabled: true,
+        deployed: true,
+        isAvailable: false,
+        disabled: false,
+        badgeLabel: t("mySkills.agentToggleNotInstalled"),
+      })),
+  ];
+
+  const handleToggleAgent = async (agentKey: string, nextEnabled: boolean) => {
+    if (togglingAgent) return;
+    setTogglingAgent(agentKey);
+    try {
+      if (onToggleAgent) {
+        await onToggleAgent(agentKey, nextEnabled);
+      } else {
+        const displayName =
+          toolList.find((tool) => tool.key === agentKey)?.display_name ?? agentKey;
+        if (nextEnabled) {
+          await syncSkillToTool(skill.id, agentKey);
+          toast.success(t("mySkills.targetInstalled", { name: skill.name, agent: displayName }));
+        } else {
+          await unsyncSkillFromTool(skill.id, agentKey);
+          toast.success(t("mySkills.targetUninstalled", { name: skill.name, agent: displayName }));
+        }
+        await Promise.all([
+          app?.refreshManagedSkills(),
+          app?.refreshTools(),
+          onAgentTargetsChanged?.(),
+        ]);
+      }
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+      await Promise.all([app?.refreshManagedSkills(), onAgentTargetsChanged?.()]);
+    } finally {
+      setTogglingAgent(null);
+    }
+  };
+
+  const handleTogglePreset = async (preset: Preset, nextInPreset: boolean) => {
+    if (togglingPresetId) return;
+    setTogglingPresetId(preset.id);
+    try {
+      if (onTogglePreset) {
+        await onTogglePreset(preset.id, nextInPreset);
+      } else {
+        if (nextInPreset) {
+          await addSkillToPreset(skill.id, preset.id);
+          toast.success(
+            t("presetDetail.addedToPreset", { name: skill.name, preset: preset.name })
+          );
+        } else {
+          await removeSkillFromPreset(skill.id, preset.id);
+          toast.success(
+            t("presetDetail.removedFromPreset", { name: skill.name, preset: preset.name })
+          );
+        }
+        await Promise.all([app?.refreshManagedSkills(), app?.refreshPresets()]);
+      }
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+      await Promise.all([app?.refreshManagedSkills(), app?.refreshPresets()]);
+    } finally {
+      setTogglingPresetId(null);
+    }
+  };
+
+  const handleCreatePreset = async (name: string, description?: string, icon?: string) => {
+    try {
+      if (onCreatePresetAndAdd) {
+        await onCreatePresetAndAdd(name, description, icon);
+      } else {
+        const created = await createPreset(name, description, icon);
+        await addSkillToPreset(skill.id, created.id);
+        toast.success(
+          t("mySkills.detail.createdAndAddedToPreset", {
+            name: skill.name,
+            preset: created.name,
+          })
+        );
+        await Promise.all([app?.refreshManagedSkills(), app?.refreshPresets()]);
+      }
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+      throw error;
+    }
+  };
 
   const statusBadge =
     skill.update_status === "source_gone"
@@ -359,50 +536,85 @@ function SkillDetailPanelContent({
     </div>
   ) : null;
 
+  const presetList = presets ?? [];
+
   const aside = (
     <div className="divide-y divide-border-faint">
       <section className="px-5 py-4">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <h3 className="app-section-title min-w-0 truncate">
-            {viewedPresetName ? (
-              <>
-                {t("mySkills.detail.preset")} · <span className="normal-case tracking-normal">{viewedPresetName}</span>
-              </>
-            ) : (
-              t("mySkills.detail.agents")
-            )}
-          </h3>
-          {viewedPresetName && onTogglePreset && (
-            <ToggleSwitch
-              checked={inViewedPreset}
-              onChange={onTogglePreset}
-              title={inViewedPreset ? t("mySkills.enabledButton") : t("mySkills.enable")}
-            />
-          )}
-        </div>
-        {/* Rows only while the skill is in the preset: right after it is
-            switched off, the toggles still in hand belong to the old state. */}
-        {toolToggles && onToggleTool && (inViewedPreset || !viewedPresetName) ? (
+        <h3 className="app-section-title truncate">{t("mySkills.detail.agents")}</h3>
+        {toggleItems.length > 0 ? (
           <AgentToggleSection
             className="mt-2"
             items={toggleItems}
-            togglingKey={togglingTool}
-            onToggle={onToggleTool}
-            showPendingSync={isActivePreset}
+            togglingKey={togglingAgent}
+            onToggle={(agentKey, enabled) => {
+              void handleToggleAgent(agentKey, enabled);
+            }}
+            showPendingSync={false}
           />
-        ) : tools ? (
-          <div className="mt-2">
-            <div className="text-[12px] text-muted">{t("mySkills.detail.deployedTo")}</div>
-            <SyncDots className="mt-1.5 flex-wrap" skill={skill} tools={tools} includeOrphan />
-          </div>
-        ) : null}
+        ) : (
+          <p className="mt-1.5 text-[12px] text-muted">{t("mySkills.detail.noAgents")}</p>
+        )}
       </section>
 
-      {projects && projects.length > 0 && (
-        <section className="px-5 py-4">
-          <SkillProjectsSection skill={skill} projects={projects} onChanged={onProjectsChanged} />
-        </section>
-      )}
+      <section className="px-5 py-4">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h3 className="app-section-title truncate">{t("mySkills.detail.presets")}</h3>
+          <button
+            type="button"
+            onClick={() => setCreatePresetOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-accent-light transition-colors hover:bg-surface-hover"
+          >
+            <Plus className="h-3 w-3" />
+            {t("mySkills.detail.newPreset")}
+          </button>
+        </div>
+        {presetList.length > 0 ? (
+          <div className="mt-2 space-y-0.5">
+            {presetList.map((preset) => {
+              const inPreset = skill.preset_ids.includes(preset.id);
+              const busy = togglingPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={inPreset}
+                  disabled={busy}
+                  onClick={() => {
+                    void handleTogglePreset(preset, !inPreset);
+                  }}
+                  className="-mx-2 flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-surface-hover disabled:opacity-50"
+                >
+                  <span
+                    className={cn(
+                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition-colors",
+                      inPreset
+                        ? "border-accent bg-accent text-white"
+                        : "border-border bg-background"
+                    )}
+                  >
+                    {inPreset && <Check className="h-3 w-3" />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-secondary" title={preset.name}>
+                    {preset.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="mt-1.5 text-[12px] text-muted">{t("mySkills.detail.noPresets")}</p>
+        )}
+      </section>
+
+      <section className="px-5 py-4">
+        <SkillProjectsSection
+          skill={skill}
+          projects={projects}
+          onChanged={onProjectsChanged ?? app?.refreshProjects}
+        />
+      </section>
 
       <section className="px-5 py-4">
         <h3 className="app-section-title">{t("mySkills.detail.source")}</h3>
@@ -421,6 +633,12 @@ function SkillDetailPanelContent({
 
   const tabs: SegmentedTab<ContentTab>[] = [
     { key: "local", label: t("mySkills.docTabs.local") },
+    ...(hasWorkspaceDiff
+      ? [
+          { key: "workspace_local" as const, label: t("mySkills.docTabs.agentCopy") },
+          { key: "workspace_diff" as const, label: t("mySkills.docTabs.localDiff") },
+        ]
+      : []),
     ...(supportsSourceDiff
       ? [
           { key: "diff" as const, label: t("mySkills.docTabs.diff") },
@@ -436,7 +654,29 @@ function SkillDetailPanelContent({
   // Documents sit on a white paper; the diff and the file list are panels of
   // their own and stay on the grey background.
   let body: ReactNode;
-  if (contentTab === "diff") {
+  if (contentTab === "workspace_local") {
+    body = activeWorkspaceLocalDoc ? (
+      <DetailPaper>
+        <SkillMarkdown content={activeWorkspaceLocalDoc.content} />
+      </DetailPaper>
+    ) : workspaceLocalFailed ? (
+      <DetailEmptyPaper icon={FileQuestion} text={t("common.documentMissing")} />
+    ) : (
+      loadingPaper
+    );
+  } else if (contentTab === "workspace_diff") {
+    body =
+      activeWorkspaceLocalDoc && activeDoc ? (
+        <DocumentDiffViewer
+          original={activeWorkspaceLocalDoc.content}
+          updated={activeDoc.content}
+        />
+      ) : workspaceLocalFailed || (!loading && !activeDoc) ? (
+        unavailablePaper
+      ) : (
+        loadingPaper
+      );
+  } else if (contentTab === "diff") {
     body = activeSourceDiff
       ? <SkillSourceDiffViewer entries={activeSourceDiff.entries} truncated={activeSourceDiff.truncated} />
       : sourceDiffFailed ? unavailablePaper : loadingPaper;
@@ -472,21 +712,95 @@ function SkillDetailPanelContent({
   const sourceType = sourceTypeLabel(skill.source_type);
   const sourceShort = shortSourceRef(skill.source_ref);
 
+  const workspaceStatusMeta = hasWorkspaceDiff && workspaceLocalContext
+    ? getLocalStatusMeta(t, workspaceLocalContext.localSkill.sync_status)
+    : null;
+  const canPullWorkspace = Boolean(
+    hasWorkspaceDiff &&
+      workspaceLocalContext &&
+      (workspaceLocalContext.localSkill.sync_status === "center_newer" ||
+        workspaceLocalContext.localSkill.sync_status === "diverged") &&
+      workspaceLocalContext.onPullFromLibrary
+  );
+  const canUploadWorkspace = Boolean(
+    hasWorkspaceDiff && workspaceLocalContext && workspaceLocalContext.onUploadToLibrary
+  );
+
   return (
-    <DetailSheet
-      open={true}
-      title={skill.name}
-      icon={sourceIcon(skill.source_type, "h-[18px] w-[18px]")}
-      subtitle={sourceShort ? `${sourceType} · ${sourceShort}` : sourceType}
-      description={skill.description}
-      meta={meta}
-      actions={actions}
-      aside={aside}
-      onClose={onClose}
-    >
-      <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
-      {body}
-    </DetailSheet>
+    <>
+      <DetailSheet
+        open={true}
+        title={skill.name}
+        icon={sourceIcon(skill.source_type, "h-[18px] w-[18px]")}
+        subtitle={sourceShort ? `${sourceType} · ${sourceShort}` : sourceType}
+        description={skill.description}
+        meta={meta}
+        actions={actions}
+        aside={aside}
+        onClose={onClose}
+      >
+        {hasWorkspaceDiff && workspaceLocalContext && workspaceStatusMeta && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  workspaceStatusMeta.className
+                )}
+              >
+                {workspaceStatusMeta.label}
+              </span>
+              <span className="truncate text-[12px] text-muted">
+                {workspaceLocalContext.agentDisplayName} ·{" "}
+                <span className="font-mono text-secondary">
+                  {workspaceLocalContext.localSkill.relative_path}
+                </span>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {canPullWorkspace && (
+                <button
+                  type="button"
+                  onClick={workspaceLocalContext.onPullFromLibrary}
+                  disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
+                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                >
+                  {workspaceLocalContext.pulling ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="h-3 w-3" />
+                  )}
+                  {t("globalWorkspace.localSkills.pull")}
+                </button>
+              )}
+              {canUploadWorkspace && (
+                <button
+                  type="button"
+                  onClick={workspaceLocalContext.onUploadToLibrary}
+                  disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
+                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                >
+                  {workspaceLocalContext.uploading ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
+                  {t("globalWorkspace.localSkills.upload")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
+        {body}
+      </DetailSheet>
+      <CreatePresetDialog
+        open={createPresetOpen}
+        subtitle={t("mySkills.detail.createPresetSubtitle", { name: skill.name })}
+        onClose={() => setCreatePresetOpen(false)}
+        onCreate={handleCreatePreset}
+      />
+    </>
   );
 }
 
