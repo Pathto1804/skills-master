@@ -10,25 +10,20 @@ on:
     paths:
       - 'src-tauri/**'
       - '.github/workflows/test.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  rust-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # macOS covers the unix code paths; Windows covers the
-          # cfg(windows) paths (symlink/junction sync, removal).
-          - platform: macos-latest
-            label: macOS
-          - platform: windows-latest
-            label: Windows
-
-    runs-on: ${{ matrix.platform }}
-    name: Rust tests (${{ matrix.label }})
+  # Windows covers cfg(windows) paths (symlink/junction sync, removal).
+  windows-tests:
+    runs-on: windows-latest
+    name: Rust tests (Windows)
 
     steps:
       - name: Checkout repository
@@ -55,6 +50,29 @@ jobs:
         if: runner.os == 'Windows'
         continue-on-error: true
         run: taskkill /f /im vctip.exe
+
+  # macOS covers Apple-specific code paths; deferred off default PR blocking
+  # checks due to GitHub Actions macOS arm64 runner capacity queueing (and
+  # this Fork only ships Windows/Linux releases per [Fork-007]).
+  macos-tests:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-macos')
+    runs-on: macos-latest
+    name: Rust tests (macOS)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: src-tauri
+
+      - name: Run tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
   # Linux has its own code paths (the keyring secret-service backend with its
   # vendored libdbus build, symlink handling on ext4), and it was otherwise

@@ -205,7 +205,7 @@ npm run cli -- --help
      - `chore/<topic>` / `docs/<topic>`：依赖、工具链、CodeWiki 或文档更新
      - `sync/upstream-<tag-or-date>`：同步上游版本专用分支（与自研改动隔离）
 3. **按风险分流的合入路径**：
-   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（macOS + Windows）与 `.github/workflows/frontend.yml` 通过后合并。
+   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（Linux + Windows；macOS 于 `main` 合并后、手动触发或PR 携带 `run-macos` 标签时运行）与 `.github/workflows/frontend.yml` 通过后合并。
    - **纯文档、纯前端小改或配置微调**（本地 `npm run lint && npm test && npm run build` 已完整覆盖）：本地验证通过后可直接合并回 `main` 并 `git push origin main`，无需走 Web PR 流程。
 4. **合并策略**：
    - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。

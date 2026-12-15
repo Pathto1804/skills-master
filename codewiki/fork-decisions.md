@@ -123,3 +123,14 @@
   5. **清理上游 tag 与隔离上游 fetch**：删除 `origin` 与本地继承的 94 个上游 `v1.*` tag，配置 `remote.upstream.tagopt --no-tags` 与 `+refs/tags/*:refs/tags/upstream/*`（新克隆需重新配置），彻底消除与 Fork `v*` tag 的碰撞。
   6. **旧版迁移版本兼容护栏**：在 `legacy_migration.rs` 探测与迁移阶段校验旧库 `PRAGMA user_version <= migrations::LATEST_VERSION`（超版本拒绝迁移并提示先升级 Skills Master），并在 `VACUUM INTO` 生成的暂存库中删除上游 `whats_new_seen_version` 键。
 - **影响文件**：`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`CHANGELOG-zh.md`、`src/lib/changelog.test.ts`、`scripts/{check-version.mjs,prepare-release.mjs}`、`.github/workflows/release.yml`、`src-tauri/src/core/{migrations.rs,legacy_migration.rs}`、`README.md`、`AGENTS.md`、`REVIEW.md`、`codewiki/{README,modules,data-and-sync-flows,fork-decisions}.md`（并删除 `assets/star-history.svg`、`scripts/gen-star-history.py`、`scripts/fonts/*`、`.github/workflows/prepare-release.yml`）。
+
+---
+
+## [Fork-010] 2026-12-15 — 优化 PR 阶段 CI 矩阵：分流 macOS 排队并补充并发与路径门禁
+
+- **背景**：GitHub Actions 免费层 `macos-latest`（arm64）Runner 长期存在容量排队阻塞（如 PR #7 中 Linux `3m48s`、Windows `8m34s` 已通过而 macOS 持续 `queued` 超过 12 分钟），且本 Fork 自 `[Fork-007]` 起仅发布 `Windows-x64` 与 `Linux-x64` 安装包；同时 `frontend.yml` 路径过滤遗漏了 `CHANGELOG*.md` 与 `scripts/check-{i18n,version}.mjs`。
+- **决策**：
+  1. **PR 分流 `macOS`**：将 `.github/workflows/test.yml` 的 `rust-tests` 拆分为 `windows-tests` 与 `macos-tests`（保留与 `linux-tests` 一致的作业显示名）；PR 默认仅阻断 `Linux` 与 `Windows`，`macOS` 仅在合入 `main` 后、`workflow_dispatch` 或 PR 带有 `run-macos` 标签时运行。
+  2. **PR 级并发取消**：在 `test.yml` 与 `frontend.yml` 均配置 `concurrency`（按 PR 编号或分支分组），仅在 `pull_request` 事件自动取消旧提交的在途运行，避免连续合入 `main` 时互相中断。
+  3. **补齐前端 CI 触发路径**：将 `CHANGELOG.md`、`CHANGELOG-zh.md`、`scripts/check-i18n.mjs`、`scripts/check-version.mjs` 纳入 `frontend.yml` 触发路径，确保版本或日志改动必走前端测试与版本校验。
+- **影响文件**：`.github/workflows/{test,frontend}.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`。
