@@ -481,10 +481,7 @@ pub async fn apply_preset_to_coding_agents(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::scenario_service::{
-        collect_scenario_sync_targets, sync_desired_targets, sync_scenario_skills,
-        unsync_obsolete_scenario_targets,
-    };
+    use crate::core::scenario_service::sync_scenario_skills;
     use crate::core::skill_store::SkillRecord;
     use crate::core::tool_adapters::{self, CustomToolDef};
     use std::fs;

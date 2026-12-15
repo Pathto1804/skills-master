@@ -33,7 +33,7 @@ Skills Master 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构�
 ## 2. 桌面端启动生命周期（`src-tauri/src/lib.rs`）
 
 1. **存储与状态初始化（Builder 之前）**：
-   - 调用 `core::app_state::initialize_store()` 完成仓库路径解析；若存在旧版 `Skills Manager` 迁移暂存文件（`skills-master.db.migrated` / `.secret.key.migrated`），在打开 `SkillStore` 前原子替换并清理 `-wal`/`-shm`；随后完成 SQLite 打开与迁移、旧 tool key 迁移、仓库迁移或旧版导入路径重指（`rebase_db_paths`、`repoint_symlinks`、强制关闭 `auto_backup_enabled`）、`.skills-manager/` 元数据重索引与启动同步。
+   - 调用 `core::app_state::initialize_store()` 完成仓库路径解析；若存在旧版 `Skills Manager` 迁移暂存文件（`skills-master.db.migrated` / `.secret.key.migrated`），在打开 `SkillStore` 前原子替换并清理 `-wal`/`-shm`；随后完成 SQLite 打开与迁移、旧 tool key 迁移、仓库迁移或旧版导入路径重指（`rebase_db_paths`、`repoint_symlinks`、强制关闭 `auto_backup_enabled`）、`.skills-manager/` 元数据重索引；最后执行 `cleanup_dangling_active_scenario` 与 `resync_targets_to_sync_mode`（**不自动创建 `"Default"` Preset，也不做启动期隐式磁盘部署**）。
    - 此时 `tauri_plugin_log` 尚未安装，耗时统计保存在 `StartupTimings`，关键错误暂存于 `central_repo::record_startup_error`，待 `setup` 阶段再统一写入日志。
 2. **Tauri Builder 与插件注册**：
    - 管理 `Arc<SkillStore>` 与 `InstallCancelRegistry` 状态。
@@ -51,7 +51,7 @@ Skills Master 采用 **单核双端（Desktop GUI + Shared-Core CLI）** 架构�
 
 ## 3. 前端启动与事件联动（`src/context/AppContext.tsx`）
 
-1. 初始化并行拉取 `presets`、`activePreset`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）；Preset 浏览上下文由路由参数 `/presets/:presetId` 驱动，不再在前端全局状态维护 `viewedPreset`。
+1. 初始化并行拉取 `presets`、`tools`、`managedSkills`、`projects`，应用已保存的 `text_size`（语言由 `src/i18n/index.ts` 在 `i18nReady` 中解析）；Preset 浏览上下文由路由参数 `/presets/:presetId` 驱动，全局状态不再维护 `viewedPreset` 与隐式 `activePreset`。
 2. 订阅后端 Tauri 事件：
    - `app-files-changed`：经 500ms 防抖后全量刷新 `refreshAppData()`。
    - `skills-auto-updated`：刷新 `managedSkills` 并更新可用更新提示 Toast。

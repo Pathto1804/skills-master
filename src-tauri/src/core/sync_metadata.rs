@@ -129,6 +129,7 @@ pub(crate) fn write_all_from_db_unlocked(store: &SkillStore) -> Result<()> {
 /// every metadata file, too slow for commands that run once per (skill, agent)
 /// pair. Without a complete scenario snapshot the reindex leaves memberships
 /// to the database, so there is nothing to keep in step.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn write_scenario_skill_unlocked(
     store: &SkillStore,
     scenario_id: &str,

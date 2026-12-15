@@ -9,8 +9,6 @@ import { toast } from "sonner";
 
 interface AppState {
   presets: Preset[];
-  /** Backend-tracked "last applied to default targets". Drives the "Applied to..." status, not the sidebar selection. */
-  activePreset: Preset | null;
   tools: ToolInfo[];
   managedSkills: ManagedSkill[];
   projects: Project[];
@@ -27,7 +25,6 @@ interface AppState {
   refreshTools: () => Promise<void>;
   refreshManagedSkills: () => Promise<void>;
   refreshProjects: () => Promise<void>;
-  applyPresetToDefault: (id: string) => Promise<void>;
   clearAppError: () => void;
   openHelp: () => void;
   closeHelp: () => void;
@@ -41,7 +38,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const SKILL_UPDATE_TOAST_ID = "skill-update-available";
   const APP_UPDATE_TOAST_ID = "app-update-available";
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [activePreset, setActivePreset] = useState<Preset | null>(null);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -60,12 +56,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshPresets = useCallback(async () => {
     try {
-      const [s, active] = await Promise.all([
-        api.getPresets(),
-        api.getActivePreset(),
-      ]);
+      const s = await api.getPresets();
       setPresets(s);
-      setActivePreset(active);
       setAppError(null);
     } catch (e) {
       console.error("Failed to load presets:", e);
@@ -111,14 +103,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await Promise.all([refreshPresets(), refreshTools(), refreshManagedSkills(), refreshProjects()]);
     setLoading(false);
   }, [refreshManagedSkills, refreshProjects, refreshPresets, refreshTools]);
-
-  const handleApplyPresetToDefault = useCallback(
-    async (id: string) => {
-      await api.applyPresetToDefault(id);
-      await Promise.all([refreshPresets(), refreshManagedSkills()]);
-    },
-    [refreshManagedSkills, refreshPresets]
-  );
 
   useEffect(() => {
     async function init() {
@@ -373,7 +357,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     <AppContext.Provider
       value={{
         presets,
-        activePreset,
         tools,
         managedSkills,
         projects,
@@ -388,7 +371,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshTools,
         refreshManagedSkills,
         refreshProjects,
-        applyPresetToDefault: handleApplyPresetToDefault,
         clearAppError: () => setAppError(null),
         openHelp: () => setHelpOpen(true),
         closeHelp: () => setHelpOpen(false),

@@ -7,9 +7,8 @@ use std::time::Instant;
 use super::{
     central_repo, content_hash,
     error::{AppError, TargetConflictDetail},
-    skill_store::{ScenarioRecord, SkillStore, SkillTargetRecord},
-    sync_engine, sync_metadata, tool_adapters,
-    tool_service,
+    skill_store::{SkillStore, SkillTargetRecord},
+    sync_engine, tool_adapters, tool_service,
 };
 
 #[derive(Debug, Clone)]
@@ -1137,79 +1136,22 @@ pub fn sync_skill_to_active_scenario(
     Ok(())
 }
 
-pub fn ensure_default_startup_scenario(store: &SkillStore) -> Result<(), AppError> {
-    let mut scenarios = store.get_all_scenarios().map_err(AppError::db)?;
-    if scenarios.is_empty() {
-        let now = chrono::Utc::now().timestamp_millis();
-        let default_scenario = ScenarioRecord {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: "Default".to_string(),
-            description: Some("Default startup scenario".to_string()),
-            icon: None,
-            sort_order: 0,
-            created_at: now,
-            updated_at: now,
-        };
-        store.insert_scenario(&default_scenario).map_err(AppError::db)?;
-        scenarios.push(default_scenario);
-    }
-
-    // Startup restores whatever preset was last active; there is no separate
-    // "default startup preset" setting to override it.
-    let current_active = store.get_active_scenario_id().map_err(AppError::db)?;
-
-    let desired_active = current_active
-        .clone()
-        .filter(|id| scenarios.iter().any(|scenario| scenario.id == *id))
-        .unwrap_or_else(|| scenarios[0].id.clone());
-
-    if current_active.as_deref() != Some(desired_active.as_str()) {
-        if let Some(old_active) = current_active.as_deref() {
-            unsync_scenario_skills(store, old_active)?;
+/// Clear `active_scenario` when it points to a preset that no longer exists,
+/// without creating a `"Default"` preset or deploying any skills to disk.
+pub fn cleanup_dangling_active_scenario(store: &SkillStore) -> Result<(), AppError> {
+    let scenarios = store.get_all_scenarios().map_err(AppError::db)?;
+    if let Some(current_active) = store.get_active_scenario_id().map_err(AppError::db)? {
+        if !scenarios.iter().any(|scenario| scenario.id == current_active) {
+            store.clear_active_scenario().map_err(AppError::db)?;
         }
-        store
-            .set_active_scenario(&desired_active)
-            .map_err(AppError::db)?;
-    }
-
-    // Startup policy: a collision must never stop the app from launching. The
-    // colliding skill simply is not deployed, its content is untouched, and the
-    // workspace view shows it as not synced.
-    let refusals = sync_scenario_skills(store, &desired_active)?;
-    for refusal in &refusals {
-        log::warn!("startup sync skipped a target: {refusal}");
     }
     Ok(())
 }
 
+/// CLI startup scenario check: does not force-create a `"Default"` preset on
+/// an empty library, only clears dangling `active_scenario` references.
 pub fn ensure_cli_scenario_state(store: &SkillStore) -> Result<(), AppError> {
-    let mut scenarios = store.get_all_scenarios().map_err(AppError::db)?;
-    if scenarios.is_empty() {
-        let now = chrono::Utc::now().timestamp_millis();
-        let default_scenario = ScenarioRecord {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: "Default".to_string(),
-            description: Some("Default startup scenario".to_string()),
-            icon: None,
-            sort_order: 0,
-            created_at: now,
-            updated_at: now,
-        };
-        store.insert_scenario(&default_scenario).map_err(AppError::db)?;
-        scenarios.push(default_scenario);
-    }
-
-    let current_active = store.get_active_scenario_id().map_err(AppError::db)?;
-    if current_active
-        .as_deref()
-        .is_some_and(|id| scenarios.iter().any(|scenario| scenario.id == id))
-    {
-        return Ok(());
-    }
-
-    store
-        .set_active_scenario(&scenarios[0].id)
-        .map_err(AppError::db)
+    cleanup_dangling_active_scenario(store)
 }
 
 pub fn restore_all_skills_sync_included(store: &SkillStore) -> Result<bool, AppError> {
@@ -1223,22 +1165,6 @@ pub fn restore_all_skills_sync_included(store: &SkillStore) -> Result<bool, AppE
         }
     }
     Ok(changed)
-}
-
-pub fn sync_active_scenario_to_tool(store: &SkillStore, tool_key: &str) {
-    if let Ok(Some(active_id)) = store.get_active_scenario_id() {
-        let Ok(skill_ids) = store.get_skill_ids_for_scenario(&active_id) else {
-            return;
-        };
-        for skill_id in skill_ids {
-            if let Ok(adapters) = enabled_installed_adapters_for_scenario_skill(store, &active_id, &skill_id)
-            {
-                if adapters.iter().any(|adapter| adapter.key == tool_key) {
-                    let _ = sync_skill_to_active_scenario(store, &active_id, &skill_id);
-                }
-            }
-        }
-    }
 }
 
 /// Why a caller is writing to an agent's skills directory.
@@ -1436,56 +1362,11 @@ pub enum BatchApplyMode {
     Remove,
 }
 
-/// Record a deploy or removal of `skill_ids × tool_keys` in the active
-/// preset's per-agent toggles, which the startup sync deploys from. Skills
-/// outside the active preset are skipped; the active preset never changes.
-/// Every launch reindexes the toggles from the sync metadata, so each changed
-/// member's file is rewritten as well (#549).
-pub fn set_active_preset_tool_toggles(
-    store: &SkillStore,
-    skill_ids: &[String],
-    tool_keys: &[String],
-    enabled: bool,
-) -> Result<(), AppError> {
-    let Ok(Some(active_id)) = store.get_active_scenario_id() else {
-        return Ok(());
-    };
-    let members = store
-        .get_skill_ids_for_scenario(&active_id)
-        .map_err(AppError::db)?;
-    let skill_ids: Vec<&String> = skill_ids.iter().filter(|id| members.contains(id)).collect();
-    if skill_ids.is_empty() || tool_keys.is_empty() {
-        return Ok(());
-    }
-    let adapter_keys: Vec<String> = tool_adapters::enabled_installed_adapters(store)
-        .iter()
-        .map(|a| a.key.clone())
-        .collect();
-    sync_metadata::with_repo_lock("set skill tool toggle", || {
-        for skill_id in skill_ids {
-            store.ensure_scenario_skill_tool_defaults(&active_id, skill_id, &adapter_keys)?;
-            for tool in tool_keys {
-                store.set_scenario_skill_tool_enabled(&active_id, skill_id, tool, enabled)?;
-            }
-            sync_metadata::write_scenario_skill_unlocked(store, &active_id, skill_id)?;
-        }
-        Ok(())
-    })
-    .map_err(AppError::db)
-}
-
 /// Apply a batch of `(skill_id × tool_key)` pairs in either Add or Remove mode
-/// without changing `active_scenario_id`.
+/// without changing `active_scenario_id` or writing back to `scenario_skill_tools`.
 ///
-/// This is the tray-side preset apply primitive, also behind the CLI's
-/// `presets deploy/undeploy` and `skills deploy/undeploy`. It also turns the
-/// pairs on (Add) or off (Remove) in the active preset's toggles, for skills
-/// in that preset. The startup sync deploys the active preset from those
-/// toggles: one left on brought a removed skill back at the next launch, and
-/// one left off kept a deployed skill out of the preview and out of the
-/// startup repair (#549). The toggles go first, so a busy repo lock fails the
-/// batch before any file changes, and a pair that then fails to deploy is
-/// retried by the startup sync.
+/// This is the explicit preset/agent deploy primitive behind PresetBar, the tray,
+/// and the CLI's `presets deploy/undeploy` and `skills deploy/undeploy`.
 ///
 /// Remove mode handles shared physical paths: a `target_path` may be referenced
 /// by multiple `(skill_id, tool)` records when several tools resolve to the same
@@ -1502,8 +1383,6 @@ pub fn apply_skills_to_tools(
         return Ok(());
     }
 
-    let add = matches!(mode, BatchApplyMode::Add);
-    set_active_preset_tool_toggles(store, skill_ids, tool_keys, add)?;
     match mode {
         BatchApplyMode::Add => apply_add(store, skill_ids, tool_keys, false),
         BatchApplyMode::Remove => apply_remove(store, skill_ids, tool_keys),

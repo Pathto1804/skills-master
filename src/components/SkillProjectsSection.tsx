@@ -200,7 +200,14 @@ export function SkillProjectsSection({ skill, projects, onChanged }: Props) {
     }
   };
 
-  if (projects.length === 0) return null;
+  if (projects.length === 0) {
+    return (
+      <div>
+        <h3 className="app-section-title truncate">{t("addFromLibrary.projectsTitle")}</h3>
+        <p className="mt-1.5 text-[12px] text-muted">{t("mySkills.detail.noProjects")}</p>
+      </div>
+    );
+  }
 
   // Collapsed, the list holds only the projects that already have the skill;
   // "Add to project…" opens every project for adding.

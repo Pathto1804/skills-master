@@ -82,21 +82,6 @@ fn unsync_skill_for_tool_in_preset(
     store.delete_target(skill_id, tool).map_err(AppError::db)
 }
 
-/// The one-pair case of [`scenario_service::set_active_preset_tool_toggles`].
-fn set_active_preset_tool_toggle(
-    store: &SkillStore,
-    skill_id: &str,
-    tool: &str,
-    enabled: bool,
-) -> Result<(), AppError> {
-    scenario_service::set_active_preset_tool_toggles(
-        store,
-        &[skill_id.to_string()],
-        &[tool.to_string()],
-        enabled,
-    )
-}
-
 #[tauri::command]
 pub async fn sync_skill_to_tool(
     app: AppHandle,
@@ -106,8 +91,7 @@ pub async fn sync_skill_to_tool(
 ) -> Result<(), AppError> {
     let store = store.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let outcome = sync_skill_to_tool_internal(&store, &skill_id, &tool)
-            .and_then(|()| set_active_preset_tool_toggle(&store, &skill_id, &tool, true));
+        let outcome = sync_skill_to_tool_internal(&store, &skill_id, &tool);
         log_sync_outcome(&store, "enable", &skill_id, &tool, outcome.as_ref());
         outcome
     })
@@ -172,9 +156,7 @@ fn unsync_skill_from_tool_internal(
         }
     }
 
-    store.delete_target(skill_id, tool).map_err(AppError::db)?;
-
-    set_active_preset_tool_toggle(store, skill_id, tool, false)
+    store.delete_target(skill_id, tool).map_err(AppError::db)
 }
 
 #[tauri::command]
@@ -749,7 +731,7 @@ mod tests {
             .unwrap();
         store.add_skill_to_scenario("active", "s1").unwrap();
         store.set_active_scenario("active").unwrap();
-        scenario_service::ensure_default_startup_scenario(&store).unwrap();
+        sync_skill_to_tool_internal(&store, "s1", "test_agent").unwrap();
         sync_metadata::write_all_from_db(&store).unwrap();
 
         let deployed = target_base.join("my-skill");
@@ -765,19 +747,23 @@ mod tests {
     /// What the next launch does before the window opens.
     fn restart(store: &SkillStore) {
         sync_metadata::reindex_from_metadata(store).unwrap();
-        scenario_service::ensure_default_startup_scenario(store).unwrap();
+        scenario_service::cleanup_dangling_active_scenario(store).unwrap();
+        scenario_service::resync_targets_to_sync_mode(store).unwrap();
     }
 
-    /// #549: removing an active-preset skill from one agent in the workspace
-    /// view turned its toggle off in the database only. The next launch
-    /// reindexed the old toggle from the sync metadata, and the startup sync
-    /// deployed the skill again.
+    /// Explicit undeploy stays removed across restart even when the skill belongs
+    /// to an active preset, and never mutates `scenario_skill_tools`.
     #[test]
     fn removed_active_preset_skill_stays_removed_after_restart() {
         let repo = deployed_active_preset_repo();
 
         unsync_skill_from_tool_internal(&repo.store, "s1", "test_agent").unwrap();
         assert!(!repo.deployed.exists());
+        assert!(repo
+            .store
+            .get_scenario_skill_tool_toggles("active", "s1")
+            .unwrap()
+            .is_empty());
 
         restart(&repo.store);
 
@@ -787,33 +773,53 @@ mod tests {
         );
     }
 
-    /// The same gap in the other direction: adding it back was forgotten on
-    /// restart, leaving the agent's toggle off while the skill is deployed.
+    /// Single-skill and batch deploy/undeploy never write back into
+    /// `scenario_skill_tools` toggles.
     #[test]
-    fn readded_active_preset_skill_stays_enabled_after_restart() {
+    fn direct_and_batch_deployments_do_not_mutate_scenario_skill_tools() {
         let repo = deployed_active_preset_repo();
-        // Off and persisted, the way the skill detail panel's toggle does it.
         repo.store
             .set_scenario_skill_tool_enabled("active", "s1", "test_agent", false)
             .unwrap();
         sync_metadata::write_all_from_db(&repo.store).unwrap();
-        unsync_skill_for_tool_in_preset(&repo.store, "s1", "test_agent").unwrap();
+        unsync_skill_from_tool_internal(&repo.store, "s1", "test_agent").unwrap();
 
         sync_skill_to_tool_internal(&repo.store, "s1", "test_agent").unwrap();
-        set_active_preset_tool_toggle(&repo.store, "s1", "test_agent", true).unwrap();
-        restart(&repo.store);
-
-        assert_eq!(
+        assert!(repo.deployed.exists());
+        assert!(
             repo.store
                 .get_enabled_tools_for_scenario_skill("active", "s1")
-                .unwrap(),
-            vec!["test_agent".to_string()]
+                .unwrap()
+                .is_empty(),
+            "direct sync must not re-enable scenario_skill_tools"
+        );
+
+        scenario_service::apply_skills_to_tools(
+            &repo.store,
+            &["s1".to_string()],
+            &["test_agent".to_string()],
+            scenario_service::BatchApplyMode::Remove,
+        )
+        .unwrap();
+        assert!(!repo.deployed.exists());
+
+        scenario_service::apply_skills_to_tools(
+            &repo.store,
+            &["s1".to_string()],
+            &["test_agent".to_string()],
+            scenario_service::BatchApplyMode::Add,
+        )
+        .unwrap();
+        assert!(repo.deployed.exists());
+        assert!(
+            repo.store
+                .get_enabled_tools_for_scenario_skill("active", "s1")
+                .unwrap()
+                .is_empty(),
+            "batch deploy must not mutate scenario_skill_tools"
         );
     }
 
-    /// The tray's remove action and the CLI's `presets undeploy` / `skills
-    /// undeploy` go through the batch remove, which left the active preset's
-    /// toggles on: the next launch deployed the skill again (#549).
     #[test]
     fn batch_removed_active_preset_skill_stays_removed_after_restart() {
         let repo = deployed_active_preset_repo();
@@ -835,9 +841,6 @@ mod tests {
         );
     }
 
-    /// Removing from an agent the skill was never deployed to (the tray
-    /// removes from every coding agent) must also keep the next launch from
-    /// deploying it there.
     #[test]
     fn batch_remove_from_an_undeployed_agent_keeps_it_off_after_restart() {
         let repo = deployed_active_preset_repo();
@@ -856,10 +859,10 @@ mod tests {
         assert!(!repo.deployed.exists());
     }
 
-    /// Deploying it again must turn the toggle back on, or the preview and the
-    /// startup sync keep ignoring a skill that is deployed.
+    /// Explicit redeploy persists across restart without relying on active_scenario
+    /// toggle state.
     #[test]
-    fn batch_redeployed_active_preset_skill_is_back_in_the_preset_after_restart() {
+    fn batch_redeployed_skill_persists_after_restart() {
         let repo = deployed_active_preset_repo();
         let skill = ["s1".to_string()];
         let agent = ["test_agent".to_string()];
@@ -881,13 +884,12 @@ mod tests {
         restart(&repo.store);
 
         assert!(repo.deployed.exists());
-        let preview = scenario_service::preview_scenario_sync(&repo.store, "active").unwrap();
-        assert!(
-            preview
-                .iter()
-                .any(|target| target.skill_id == "s1" && target.tool == "test_agent"),
-            "the redeployed skill is missing from the preset: {preview:?}"
-        );
+        assert!(repo
+            .store
+            .get_all_targets()
+            .unwrap()
+            .iter()
+            .any(|t| t.skill_id == "s1" && t.tool == "test_agent"));
     }
 
     #[test]

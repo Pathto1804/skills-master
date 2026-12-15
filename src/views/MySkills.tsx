@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search,
   LayoutGrid,
@@ -22,7 +22,6 @@ import {
   Tag,
   Trash2,
 } from "lucide-react";
-import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -30,6 +29,7 @@ import { cn } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
 import { useMultiSelect } from "../hooks/useMultiSelect";
+import { useSkillDetailActions } from "../hooks/useSkillDetailActions";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { TagRenameDialog } from "../components/TagRenameDialog";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
@@ -40,7 +40,7 @@ import { BatchSyncAgentDialog } from "../components/BatchSyncAgentDialog";
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { SyncDots } from "../components/SyncDots";
-import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
+import { CardActionMenu } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
 import * as api from "../lib/tauri";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
@@ -127,8 +127,6 @@ export function MySkills() {
   const [tagToRename, setTagToRename] = useState<string | null>(null);
   const [tagToDelete, setTagToDelete] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
-  const refreshAfterDeleteRef = useRef<number | null>(null);
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
   const [batchSyncDialogOpen, setBatchSyncDialogOpen] = useState(false);
@@ -139,16 +137,39 @@ export function MySkills() {
     skills: ManagedSkill[];
   } | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
-  const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
-  const [updatingSkillId, setUpdatingSkillId] = useState<string | null>(null);
   const [batchUpdating, setBatchUpdating] = useState(false);
   const [togglingTarget, setTogglingTarget] = useState<{ skillId: string; tool: string } | null>(null);
   const [gitStatus, setGitStatus] = useState<GitBackupStatus | null>(null);
   const [gitRemoteConfig, setGitRemoteConfig] = useState("");
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
-  const [skillToDelete, setSkillToDelete] = useState<ManagedSkill | null>(null);
   const [tagInput, setTagInput] = useState("");
+
+  const {
+    checkingSkillId,
+    updatingSkillId,
+    deletingIds,
+    skillToDelete,
+    setSkillToDelete,
+    pendingRemoval,
+    setPendingRemoval,
+    canRefresh,
+    refreshLabel,
+    handleCheckUpdate,
+    handleRefreshSkill,
+    handleRelinkSource,
+    handleDetachSource,
+    handleAddTag: addSkillTag,
+    handleRemoveTag,
+    handleDeleteSkill,
+    skillMenuActions,
+    confirmPendingRemoval,
+  } = useSkillDetailActions({
+    selectedSkillId: detailSkillId,
+    closeSkillDetail,
+    refreshManagedSkills,
+    refreshPresets,
+  });
 
   const presetById = useMemo(
     () => new Map(presets.map((preset) => [preset.id, preset])),
@@ -556,53 +577,6 @@ export function MySkills() {
     [togglingTarget, tools, t, refreshManagedSkills]
   );
 
-  const scheduleRefreshAfterDelete = useCallback(() => {
-    if (refreshAfterDeleteRef.current !== null) {
-      window.clearTimeout(refreshAfterDeleteRef.current);
-    }
-    refreshAfterDeleteRef.current = window.setTimeout(() => {
-      refreshAfterDeleteRef.current = null;
-      void Promise.all([refreshManagedSkills(), refreshPresets()]);
-    }, 300);
-  }, [refreshManagedSkills, refreshPresets]);
-
-  useEffect(() => {
-    return () => {
-      if (refreshAfterDeleteRef.current !== null) {
-        window.clearTimeout(refreshAfterDeleteRef.current);
-      }
-    };
-  }, []);
-
-  const handleDeleteSkill = useCallback(
-    (skill: ManagedSkill) => {
-      setDeletingIds((prev) => {
-        if (prev.has(skill.id)) return prev;
-        const next = new Set(prev);
-        next.add(skill.id);
-        return next;
-      });
-      void (async () => {
-        try {
-          await api.deleteManagedSkill(skill.id);
-          if (selectedSkill?.id === skill.id) closeSkillDetail();
-          toast.success(`${skill.name} ${t("mySkills.deleted")}`);
-        } catch (error: unknown) {
-          toast.error(getErrorMessage(error, t("common.error")));
-        } finally {
-          setDeletingIds((prev) => {
-            if (!prev.has(skill.id)) return prev;
-            const next = new Set(prev);
-            next.delete(skill.id);
-            return next;
-          });
-          scheduleRefreshAfterDelete();
-        }
-      })();
-    },
-    [selectedSkill, closeSkillDetail, t, scheduleRefreshAfterDelete]
-  );
-
   const handleBatchDelete = async () => {
     const ids = Array.from(selectedIds);
     try {
@@ -729,16 +703,6 @@ export function MySkills() {
     navigate(`/presets/${created.id}`);
   };
 
-  /** The update the user has been asked to confirm, and what it would remove. */
-  const [pendingRemoval, setPendingRemoval] = useState<{
-    skill: ManagedSkill;
-    removals: api.PendingRemoval[];
-    approval: string | null;
-    /** Set when the pending replacement is a relink, so confirming re-uses the
-     *  directory the user already chose instead of asking for it again. */
-    relinkSource?: string;
-  } | null>(null);
-
   const handleUpdateAvailableSkills = async () => {
     const updatableSkills = skills.filter(
       (skill) => skill.update_status === "update_available" && canRefresh(skill)
@@ -789,139 +753,14 @@ export function MySkills() {
     }
   };
 
-  const handleCheckUpdate = async (skill: ManagedSkill) => {
-    setCheckingSkillId(skill.id);
-    try {
-      await api.checkSkillUpdate(skill.id, true);
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setCheckingSkillId(null);
-    }
-  };
-
-  const handleRefreshSkill = async (skill: ManagedSkill, approvedRemovals?: string) => {
-    setUpdatingSkillId(skill.id);
-    try {
-      if (skill.source_type === "local" || skill.source_type === "import") {
-        const result = await api.reimportLocalSkill(skill.id, approvedRemovals);
-        if (result.pending_removals.length > 0) {
-          setPendingRemoval({
-            skill,
-            removals: result.pending_removals,
-            approval: result.removal_approval,
-          });
-          return;
-        }
-        toast.success(t("mySkills.updateActions.reimported"));
-      } else {
-        const result = await api.updateSkill(skill.id, approvedRemovals);
-        // Nothing was changed: the update would have taken away files the new
-        // version does not have. Show them and let the user decide (#256).
-        if (result.pending_removals.length > 0) {
-          setPendingRemoval({
-            skill,
-            removals: result.pending_removals,
-            approval: result.removal_approval,
-          });
-          return;
-        }
-        if (result.skill.update_status === "source_gone") {
-          toast.info(t("mySkills.updateStatus.sourceGone"));
-        } else if (result.content_changed) {
-          toast.success(t("mySkills.updateActions.updated"));
-        } else {
-          toast.info(t("mySkills.updateActions.alreadyUpToDate"));
-        }
-      }
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
-  const handleRelinkSource = async (
-    skill: ManagedSkill,
-    presetSource?: string,
-    approvedRemovals?: string,
-  ) => {
-    const selected =
-      presetSource ?? (await dialogOpen({ directory: true, multiple: false }));
-    if (!selected || Array.isArray(selected)) return;
-
-    setUpdatingSkillId(skill.id);
-    try {
-      const result = await api.relinkLocalSkillSource(
-        skill.id,
-        selected,
-        approvedRemovals,
-      );
-      if (result.pending_removals.length > 0) {
-        setPendingRemoval({
-          skill,
-          removals: result.pending_removals,
-          approval: result.removal_approval,
-          relinkSource: selected,
-        });
-        return;
-      }
-      toast.success(t("mySkills.updateActions.relinked"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
-  const handleDetachSource = async (skill: ManagedSkill) => {
-    setUpdatingSkillId(skill.id);
-    try {
-      await api.detachLocalSkillSource(skill.id);
-      toast.success(t("mySkills.updateActions.detachedSource"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      await refreshManagedSkills();
-    } finally {
-      setUpdatingSkillId(null);
-    }
-  };
-
   /** Resolves true when the tag was added. */
   const handleAddTag = async (skill: ManagedSkill, inputValue?: string): Promise<boolean> => {
-    const trimmed = (inputValue ?? tagInput).trim();
-    if (!trimmed || skill.tags.includes(trimmed)) {
-      setTagInput("");
-      return false;
-    }
-    try {
-      await api.setSkillTags(skill.id, [...skill.tags, trimmed]);
-      toast.success(t("mySkills.tags.tagAdded"));
+    const added = await addSkillTag(skill, inputValue ?? tagInput);
+    setTagInput("");
+    if (added) {
       setTagEditSkillId(null);
-      setTagInput("");
-      await refreshManagedSkills();
-      return true;
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      return false;
     }
-  };
-
-  const handleRemoveTag = async (skill: ManagedSkill, tagToRemove: string) => {
-    try {
-      await api.setSkillTags(skill.id, skill.tags.filter((t) => t !== tagToRemove));
-      toast.success(t("mySkills.tags.tagsUpdated"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-    }
+    return added;
   };
 
   // Replace `oldTag` with `newTag` in the active filter set so the current
@@ -1049,59 +888,21 @@ export function MySkills() {
     }
   };
 
-  const canRefresh = (skill: ManagedSkill) =>
-    skill.source_type === "git" ||
-    skill.source_type === "skillssh" ||
-    ((skill.source_type === "local" || skill.source_type === "import") && !!skill.source_ref);
-
   const anyRefreshableSelected = useMemo(
     () => skills.some((skill) => selectedIds.has(skill.id) && canRefresh(skill)),
-    [skills, selectedIds]
+    [skills, selectedIds, canRefresh]
   );
   const availableUpdateCount = useMemo(
     () => skills.filter((skill) => skill.update_status === "update_available" && canRefresh(skill)).length,
-    [skills]
+    [skills, canRefresh]
   );
   const refreshableSelectedCount = useMemo(
     () => skills.filter((skill) => selectedIds.has(skill.id) && canRefresh(skill)).length,
-    [skills, selectedIds]
+    [skills, selectedIds, canRefresh]
   );
 
   const sourceTypeLabel = (skill: ManagedSkill) =>
     skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
-
-  const refreshLabel = (skill: ManagedSkill) =>
-    skill.source_type === "local" || skill.source_type === "import"
-      ? t("mySkills.updateActions.reimport")
-      : t("mySkills.updateActions.update");
-
-  // The "…" menu of a grid card, a list row and the detail sheet: one list so
-  // the three cannot drift apart.
-  const skillMenuActions = (skill: ManagedSkill): CardAction[] => [
-    {
-      key: "check",
-      label: t("mySkills.updateActions.check"),
-      icon: <RefreshCw className={cn("h-3.5 w-3.5", checkingSkillId === skill.id && "animate-spin")} />,
-      disabled: checkingSkillId === skill.id,
-      onSelect: () => handleCheckUpdate(skill),
-    },
-    ...(canRefresh(skill)
-      ? [{
-          key: "refresh",
-          label: refreshLabel(skill),
-          icon: <RotateCcw className={cn("h-3.5 w-3.5", updatingSkillId === skill.id && "animate-spin")} />,
-          disabled: updatingSkillId === skill.id,
-          onSelect: () => handleRefreshSkill(skill),
-        }]
-      : []),
-    {
-      key: "delete",
-      label: t("common.delete"),
-      icon: <Trash2 className="h-3.5 w-3.5" />,
-      danger: true,
-      onSelect: () => setSkillToDelete(skill),
-    },
-  ];
 
   const statusBadge = (skill: ManagedSkill) => {
     if (skill.update_status === "update_available") {
@@ -1804,12 +1605,9 @@ export function MySkills() {
         skill={selectedSkill}
         onClose={closeSkillDetail}
         tools={tools}
-        toolToggles={null}
-        isActivePreset={false}
+        presets={presets}
         projects={projects}
         onProjectsChanged={refreshProjects}
-        viewedPresetName={null}
-        inViewedPreset={false}
         menuActions={selectedSkill ? skillMenuActions(selectedSkill) : undefined}
         canRefresh={selectedSkill ? canRefresh(selectedSkill) : false}
         refreshLabel={selectedSkill ? refreshLabel(selectedSkill) : undefined}
@@ -1839,18 +1637,7 @@ export function MySkills() {
         )}
         confirmLabel={t("mySkills.updateActions.removalConfirm")}
         onClose={() => setPendingRemoval(null)}
-        onConfirm={async () => {
-          const target = pendingRemoval?.skill;
-          const approval = pendingRemoval?.approval ?? undefined;
-          const relinkSource = pendingRemoval?.relinkSource;
-          setPendingRemoval(null);
-          if (!target) return;
-          if (relinkSource) {
-            await handleRelinkSource(target, relinkSource, approval);
-          } else {
-            await handleRefreshSkill(target, approval);
-          }
-        }}
+        onConfirm={confirmPendingRemoval}
       />
       <ConfirmDialog
         open={batchDeleteConfirm}

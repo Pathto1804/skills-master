@@ -246,9 +246,9 @@ fn initialize_store_inner(
 
     let step = Instant::now();
     if apply_startup_default {
-        scenario_service::ensure_default_startup_scenario(&store)
+        scenario_service::cleanup_dangling_active_scenario(&store)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
-            .context("Failed to initialize startup scenario")?;
+            .context("Failed to clean up startup scenario state")?;
         timings.apply_scenario_kind = "default_startup";
         // Deployments recorded in a mode an agent no longer gets, such as
         // Antigravity's Windows links from before #653, are converted here;
@@ -677,5 +677,59 @@ mod tests {
             skill.source_ref.as_deref(),
             Some(to.join("skills/s").to_string_lossy().as_ref())
         );
+    }
+
+    #[test]
+    fn startup_does_not_create_default_preset_or_implicitly_deploy_active_preset() {
+        let _lock = central_repo::test_base_dir_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("repo");
+        central_repo::set_test_base_dir_override(Some(base.clone()));
+
+        let (store, _) = initialize_store_for_test().unwrap();
+        assert!(
+            store.get_all_scenarios().unwrap().is_empty(),
+            "empty startup must not synthesize a Default preset"
+        );
+        assert_eq!(store.get_active_scenario_id().unwrap(), None);
+
+        // Even with a skill in an active scenario and a configured tool,
+        // a second startup must not deploy anything implicitly.
+        let target_base = tmp.path().join("agent-skills");
+        std::fs::create_dir_all(&target_base).unwrap();
+        let custom = vec![tool_adapters::CustomToolDef {
+            key: "test_agent".to_string(),
+            display_name: "Test".to_string(),
+            skills_dir: target_base.to_string_lossy().to_string(),
+            category: tool_adapters::ToolCategory::Coding,
+            icon: None,
+            project_relative_skills_dir: None,
+        }];
+        tool_service::set_custom_tools(&store, &custom).unwrap();
+        let skill_dir = central_repo::skills_dir().join("s");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+        store.insert_skill(&skill_at("s", &skill_dir)).unwrap();
+        store
+            .insert_scenario(&crate::core::skill_store::ScenarioRecord {
+                id: "active".into(),
+                name: "Active".into(),
+                description: None,
+                icon: None,
+                sort_order: 0,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        store.add_skill_to_scenario("active", "s").unwrap();
+        store.set_active_scenario("active").unwrap();
+        sync_metadata::write_all_from_db(&store).unwrap();
+        drop(store);
+
+        let (restarted, _) = initialize_store_for_test().unwrap();
+        assert!(!target_base.join("s").exists());
+        assert!(restarted.get_all_targets().unwrap().is_empty());
+
+        central_repo::set_test_base_dir_override(None);
     }
 }

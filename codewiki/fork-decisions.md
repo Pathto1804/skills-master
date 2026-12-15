@@ -139,7 +139,7 @@
 
 ## [Fork-011] 2026-12-15 — 解耦技能库、Preset 与显式部署模型，退场 GUI 隐式 `active_scenario` 同步
 
-- **状态**：`in_progress`（**Phase 1 已于 `feat/decouple-library-presets` 落地**；Phase 2、Phase 3 待按期实施，详见 [codewiki/specs/skills-management-decoupling-refactor.md](./specs/skills-management-decoupling-refactor.md)）
+- **状态**：`in_progress`（**Phase 1 已合入 `main`；Phase 2 已于 `feat/unified-detail-explicit-deploy` 落地**；Phase 3 待按期实施，详见 [codewiki/specs/skills-management-decoupling-refactor.md](./specs/skills-management-decoupling-refactor.md)）
 - **背景**：应用从早期单激活场景（`active_scenario`）向多 Preset 叠加模型演进后处于半迁移状态，导致 9 类隐性体验撕裂：
   1. 「技能库」（`/my-skills`）与侧边栏 Preset 列表共用同一路由并强制绑定 `viewedPreset`，列表重排、开关含义、拖拽与侧边栏双高亮全部受限于隐形 Preset；
   2. 技能卡片右上角大开关改 Preset 成员（不写盘）、右下角 `SyncDots` 改真实部署（立刻写盘），而详情页右侧 Agent 开关仅当 `viewedPreset === activePreset` 时才写盘，形成“意图 vs 事实”双重分裂；
@@ -166,5 +166,6 @@
   - 用户从空白机恢复 Git 备份后不会自动往 Agent 目录写入文件，需通过引导去工作区或 Preset 页手动点一次部署；
   - 若旧用户曾依赖 `scenario_skill_tools` 做“单 Preset 内分 Agent 开关”，GUI 不再暴露该粒度，改以“按需拆 Preset + 技能详情真实 Agent 开关微调”替代。
 - **落地进度与影响范围**：
-  - **Phase 1（已落地，纯前端）**：`CONTEXT.md`、`codewiki/{architecture,modules,fork-decisions}.md`、`codewiki/specs/skills-management-decoupling-refactor.md`、`src/{App.tsx,context/AppContext.tsx,lib/skillPickerStatus.ts,views/{MySkills.tsx,PresetDetail.tsx},components/{Sidebar.tsx,CommandPalette.tsx,PresetPicker.tsx,SkillGroupHeader.tsx,SkillPickerRow.tsx,AddSkillsSheet.tsx,AddSkillsToPresetSheet.tsx,PresetDeployDialog.tsx,SortableSkillItem.tsx},i18n/{en,zh,zh-TW,es,ko}.json}` 及对应 Vitest 单测（`Sidebar.test.tsx`、`PresetPicker.test.tsx`、`SkillGroupHeader.test.tsx`、`AddSkillsToPresetSheet.test.tsx`、`PresetDeployDialog.test.tsx`、`MySkills.test.tsx`、`MySkills.sourceGone.test.tsx`、`PresetDetail.test.tsx`）。
-  - **Phase 2 & Phase 3（计划中）**：`src/{components/{SkillDetailPanel,PresetBar,BatchSyncAgentDialog},views/{WorkspaceView,ProjectDetail,Settings}}`、`src-tauri/src/{lib,core/{app_state,scenario_service},commands/{sync,tools,presets,scan},bin/skills-master-cli}.rs`、`codewiki/data-and-sync-flows.md`。
+  - **Phase 1（已落地并合入 `main`）**：`CONTEXT.md`、`codewiki/{architecture,modules,fork-decisions}.md`、`codewiki/specs/skills-management-decoupling-refactor.md`、`src/{App.tsx,context/AppContext.tsx,lib/skillPickerStatus.ts,views/{MySkills.tsx,PresetDetail.tsx},components/{Sidebar.tsx,CommandPalette.tsx,PresetPicker.tsx,SkillGroupHeader.tsx,SkillPickerRow.tsx,AddSkillsSheet.tsx,AddSkillsToPresetSheet.tsx,PresetDeployDialog.tsx,SortableSkillItem.tsx},i18n/{en,zh,zh-TW,es,ko}.json}` 及对应 Vitest 单测。
+  - **Phase 2（已落地，分支 `feat/unified-detail-explicit-deploy`）**：`src/{context/AppContext.tsx,hooks/useSkillDetailActions.tsx,lib/localSkillStatus.ts,components/{SkillDetailPanel.tsx,SkillDetailPanel.test.tsx,SkillProjectsSection.tsx},views/{MySkills.tsx,PresetDetail.tsx,WorkspaceView.tsx,WorkspaceView.test.tsx},i18n/{en,zh}.json}`、`src-tauri/src/{core/{app_state,scenario_service,sync_metadata}.rs,commands/{sync,tools,presets}.rs,bin/skills-master-cli.rs}`、`codewiki/{architecture,modules,data-and-sync-flows,fork-decisions}.md`。
+  - **Phase 3（计划中）**：`src/{components/{PresetBar,BatchSyncAgentDialog},views/{ProjectDetail,Settings}}`、`src-tauri/src/{lib,commands/{presets,scan}}.rs` 与共享 `agentDiskCounts` / `tool_order` 统一。

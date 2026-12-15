@@ -1668,7 +1668,14 @@ fn is_skillssh_shorthand(s: &str) -> bool {
 fn resolve_sync_target(store: &SkillStore, target: &SyncTarget) -> anyhow::Result<Option<String>> {
     match target {
         SyncTarget::None => Ok(None),
-        SyncTarget::Active => Ok(store.get_active_scenario_id()?),
+        SyncTarget::Active => {
+            let active = store.get_active_scenario_id()?.ok_or_else(|| {
+                anyhow!(
+                    "no active preset; pass --sync-preset <name> or run 'skills-master-cli presets use <name>' first"
+                )
+            })?;
+            Ok(Some(active))
+        }
         SyncTarget::Specific(ref_) => {
             let scenario = resolve_scenario(store, ref_)?;
             Ok(Some(scenario.id))
@@ -1699,7 +1706,7 @@ fn resolve_curate_preset_target(
         }
         let active = store
             .get_active_scenario_id()?
-            .ok_or_else(|| map_app_err(AppError::not_found("no active preset")))?;
+            .ok_or_else(|| map_app_err(AppError::not_found("no active preset; pass a preset name")))?;
         let found = scenarios
             .into_iter()
             .find(|s| s.id == active)
@@ -2343,7 +2350,11 @@ fn run_sync(
         None => {
             let active = store
                 .get_active_scenario_id()?
-                .ok_or_else(|| anyhow!("no active preset; pass --preset"))?;
+                .ok_or_else(|| {
+                    anyhow!(
+                        "no active preset; pass --preset <name> or use 'skills-master-cli presets deploy <name>'"
+                    )
+                })?;
             store
                 .get_all_scenarios()?
                 .into_iter()
@@ -3345,7 +3356,7 @@ fn resolve_scenario(
     if reference == "current" {
         let active = store
             .get_active_scenario_id()?
-            .ok_or_else(|| anyhow!("no active preset"))?;
+            .ok_or_else(|| anyhow!("no active preset; pass an explicit preset name"))?;
         return scenarios
             .into_iter()
             .find(|scenario| scenario.id == active)
@@ -5278,5 +5289,29 @@ mod project_tests {
         let again = deploy_to_project(&fx.store, &repo, &["demo".into()], None, &["test_agent".into()], false).unwrap();
         assert_eq!(again.targets[0].result, "already_deployed");
         assert_eq!(again.changed_pairs, 0);
+    }
+
+    #[test]
+    fn empty_library_without_active_preset_guides_to_explicit_preset_flag() {
+        let fx = fixture();
+        assert_eq!(fx.store.get_active_scenario_id().unwrap(), None);
+
+        let install_sync_err = resolve_sync_target(&fx.store, &SyncTarget::Active).unwrap_err();
+        assert!(
+            install_sync_err.to_string().contains("--sync-preset"),
+            "unexpected message: {install_sync_err}"
+        );
+
+        let sync_err = run_sync(&fx.store, None, None, false).unwrap_err();
+        assert!(
+            sync_err.to_string().contains("--preset"),
+            "unexpected message: {sync_err}"
+        );
+
+        let current_err = resolve_scenario(&fx.store, "current").unwrap_err();
+        assert!(
+            current_err.to_string().contains("no active preset"),
+            "unexpected message: {current_err}"
+        );
     }
 }

@@ -35,6 +35,7 @@ import {
 import { cn } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
+import { useSkillDetailActions } from "../hooks/useSkillDetailActions";
 import * as api from "../lib/tauri";
 import type { ManagedSkill, ToolInfo } from "../lib/tauri";
 import { getPresetIconOption } from "../lib/presetIcons";
@@ -87,6 +88,31 @@ export function PresetDetail() {
   const [removingSkillId, setRemovingSkillId] = useState<string | null>(null);
   const [togglingTarget, setTogglingTarget] = useState<{ skillId: string; tool: string } | null>(null);
   const [allTags, setAllTags] = useState<string[]>([]);
+
+  const {
+    checkingSkillId,
+    updatingSkillId,
+    skillToDelete,
+    setSkillToDelete,
+    pendingRemoval,
+    setPendingRemoval,
+    canRefresh,
+    refreshLabel,
+    handleCheckUpdate,
+    handleRefreshSkill,
+    handleRelinkSource,
+    handleDetachSource,
+    handleAddTag,
+    handleRemoveTag,
+    handleDeleteSkill,
+    skillMenuActions,
+    confirmPendingRemoval,
+  } = useSkillDetailActions({
+    selectedSkillId: detailSkillId,
+    closeSkillDetail,
+    refreshManagedSkills,
+    refreshPresets,
+  });
 
   const preset = useMemo(
     () => (presetId ? presets.find((p) => p.id === presetId) ?? null : null),
@@ -275,47 +301,6 @@ export function PresetDetail() {
     () => skills.find((skill) => skill.id === detailSkillId) || null,
     [detailSkillId, skills]
   );
-
-  const handleToggleSelectedInPreset = async () => {
-    if (!selectedSkill || !preset) return;
-    const inPreset = selectedSkill.preset_ids.includes(preset.id);
-    if (inPreset) {
-      await api.removeSkillFromPreset(selectedSkill.id, preset.id);
-      toast.success(
-        t("presetDetail.removedFromPreset", { name: selectedSkill.name, preset: preset.name })
-      );
-    } else {
-      await api.addSkillToPreset(selectedSkill.id, preset.id);
-      toast.success(
-        t("presetDetail.addedToPreset", { name: selectedSkill.name, preset: preset.name })
-      );
-    }
-    await Promise.all([refreshManagedSkills(), refreshPresets()]);
-  };
-
-  const handleAddTag = async (skill: ManagedSkill, tag: string): Promise<boolean> => {
-    const trimmed = tag.trim();
-    if (!trimmed || skill.tags.includes(trimmed)) return false;
-    try {
-      await api.setSkillTags(skill.id, [...skill.tags, trimmed]);
-      toast.success(t("mySkills.tags.tagAdded"));
-      await refreshManagedSkills();
-      return true;
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-      return false;
-    }
-  };
-
-  const handleRemoveTag = async (skill: ManagedSkill, tagToRemove: string) => {
-    try {
-      await api.setSkillTags(skill.id, skill.tags.filter((item) => item !== tagToRemove));
-      toast.success(t("mySkills.tags.tagsUpdated"));
-      await refreshManagedSkills();
-    } catch (error: unknown) {
-      toast.error(getErrorMessage(error, t("common.error")));
-    }
-  };
 
   const sourceIcon = (type: string) => {
     switch (type) {
@@ -729,16 +714,46 @@ export function PresetDetail() {
         skill={selectedSkill}
         onClose={closeSkillDetail}
         tools={tools}
-        toolToggles={null}
-        isActivePreset={false}
+        presets={presets}
         projects={projects}
         onProjectsChanged={refreshProjects}
-        viewedPresetName={preset.name}
-        inViewedPreset={Boolean(selectedSkill?.preset_ids.includes(preset.id))}
-        onTogglePreset={selectedSkill ? () => { void handleToggleSelectedInPreset(); } : undefined}
+        menuActions={selectedSkill ? skillMenuActions(selectedSkill) : undefined}
+        canRefresh={selectedSkill ? canRefresh(selectedSkill) : false}
+        refreshLabel={selectedSkill ? refreshLabel(selectedSkill) : undefined}
+        updating={!!selectedSkill && updatingSkillId === selectedSkill.id}
+        checking={!!selectedSkill && checkingSkillId === selectedSkill.id}
+        onRefresh={selectedSkill ? () => { void handleRefreshSkill(selectedSkill); } : undefined}
+        onCheckUpdate={selectedSkill ? () => { void handleCheckUpdate(selectedSkill); } : undefined}
+        onRelinkSource={selectedSkill ? () => { void handleRelinkSource(selectedSkill); } : undefined}
+        onDetachSource={selectedSkill ? () => { void handleDetachSource(selectedSkill); } : undefined}
         allTags={allTags}
         onAddTag={selectedSkill ? (tag) => handleAddTag(selectedSkill, tag) : undefined}
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoval !== null}
+        tone="warning"
+        title={t("mySkills.updateActions.removalTitle")}
+        message={t("mySkills.updateActions.removalMessage", {
+          name: pendingRemoval?.skill.name ?? "",
+          count: pendingRemoval?.removals.length ?? 0,
+        })}
+        details={pendingRemoval?.removals.map((r) =>
+          r.location === "library" ? r.path : `${r.location}: ${r.path}`
+        )}
+        confirmLabel={t("mySkills.updateActions.removalConfirm")}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={confirmPendingRemoval}
+      />
+      <ConfirmDialog
+        open={skillToDelete !== null}
+        title={t("mySkills.delete")}
+        message={t("mySkills.deleteConfirm", { name: skillToDelete?.name || "" })}
+        onClose={() => setSkillToDelete(null)}
+        onConfirm={async () => {
+          if (skillToDelete) handleDeleteSkill(skillToDelete);
+        }}
       />
 
       <AddSkillsToPresetSheet
