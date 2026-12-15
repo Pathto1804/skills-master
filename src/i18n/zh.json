@@ -935,6 +935,12 @@
     "removeConfirm": "从 {{project}}（{{agent}}）永久删除“{{skill}}”文件夹？此操作无法撤销。",
     "projectsTitle": "项目工作区",
     "projectsSummary": "{{installed}} / {{total}} 已添加",
+    "groupBySource": "按来源分组",
+    "groupAvailableSummary": "已选 {{selected}}/{{available}} 可用",
+    "presetPicker": {
+      "label": "Preset",
+      "clear": "清除 Preset 筛选"
+    },
     "errors": {
       "noTarget": "请至少选择一个目标 Agent"
     },

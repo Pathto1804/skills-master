@@ -935,6 +935,12 @@
     "removeConfirm": "Permanently delete the \"{{skill}}\" folder from {{project}} ({{agent}})? This action cannot be undone.",
     "projectsTitle": "Project Workspaces",
     "projectsSummary": "{{installed}} / {{total}} installed",
+    "groupBySource": "Group by source",
+    "groupAvailableSummary": "{{selected}}/{{available}} available",
+    "presetPicker": {
+      "label": "Preset",
+      "clear": "Clear preset filter"
+    },
     "errors": {
       "noTarget": "Select at least one target agent"
     },
