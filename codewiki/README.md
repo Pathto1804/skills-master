@@ -9,7 +9,7 @@
 | [architecture.md](./architecture.md) | 整体分层、GUI 与 CLI 共享内核、启动与后台任务生命周期 | 新增子系统、修改启动顺序、新增后台调度器或托盘/生命周期行为 |
 | [modules.md](./modules.md) | 前端路由/视图/上下文与 Rust `commands/`、`core/` 模块职责表 | 新增/拆分/删除文件、调整模块边界、新增 IPC 命令或 CLI 命令 |
 | [data-and-sync-flows.md](./data-and-sync-flows.md) | SQLite 表结构、`.skills-manager/` 元数据双写、部署安全与 Git 合并流 | 修改 DB Schema、新增持久化字段、调整同步/删除/冲突合并/备份逻辑 |
-| [fork-decisions.md](./fork-decisions.md) | 本 Fork 的痛点优化记录、设计取舍与已知坑点（ADR） | 每次落地痛点改造、调整默认行为或变更兼容策略 |
+| [fork-decisions.md](./fork-decisions.md) | 本 Fork 的痛点优化记录、版本治理与设计取舍（ADR） | 每次落地痛点改造、调整默认行为或变更兼容/版本策略 |
 
 ## 同步规范（每次变更必查）
 

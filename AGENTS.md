@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Repository guidance for developing and maintaining **Skills Master** (personal fork of **Skills Manager** `v1.45.0`).
+Repository guidance for developing and maintaining **Skills Master** (Fork SemVer `0.1.0+`, forked from **Skills Manager** `v1.45.0`).
 
 > **Fork Remote Safety**: This repo is a personal fork (`origin` = `Pathto1804/skills-master`). **NEVER push or open PRs to `upstream` (`xingkongliang/skills-manager`)** — see [§8 Fork Git & 远端安全红线](#8-fork-git--远端安全红线严禁推向上游) before any `git push` or `gh` remote action.
 
@@ -97,11 +97,17 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
 7. **CLI Bridge Contract (`cli_bridge.rs`)**:
    - The app publishes the bundled `skills-master-cli` binary to `~/.skills-master/bin/` and writes `.version` last after verifying `--version` matches `CARGO_PKG_VERSION`. Never break this stamp ordering.
 8. **Release, Versioning & Packaging Contract**:
+   - **Version Registry (Authoritative Boundaries)**:
+     | Version Surface | Current / Range | Owner | Files & Governance Rule |
+     |---|---|---|---|
+     | App & CLI Version | `0.1.0+` | Fork | Synchronized across `package.json`, `package-lock.json` (root + `packages[""]`), `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, `CHANGELOG-zh.md`, and `skills-master-cli --version` (`CARGO_PKG_VERSION`). |
+     | SQLite Schema | `LATEST_VERSION = 9` | Upstream-shared | `src-tauri/src/core/migrations.rs`. Fork must NOT increment independently; `legacy_migration.rs` rejects legacy DBs with `user_version > LATEST_VERSION` and strips `whats_new_seen_version`. |
+     | Metadata & Merge Protocol | `SCHEMA_VERSION = 1`, `APP_MIN_VERSION = "2.0.0"`, `MERGE_PROTOCOL_VERSION = 2` | Upstream-shared | `src-tauri/src/core/sync_metadata.rs`, `src-tauri/src/core/merge/protocol.rs`. Fork must NOT alter; never compare `APP_MIN_VERSION` against Fork `0.x` app versions. |
+     | Upstream Sync Baseline | `v1.45.0` | Fork-tracked | Recorded in `AGENTS.md` header and recorded as `Synced upstream Skills Manager vA.B.C` in the next Fork release's `Developer & Governance` section. |
    - **Independent Fork SemVer (`0.1.0+`)**: Fork versioning is decoupled from upstream and starts at `0.1.0` (`MAJOR.MINOR.PATCH` only; no `-beta`/`-rc` pre-release suffixes because frontend `compareVersions` expects numeric segments; respect Windows MSI limits `255.255.65535`).
      - In `0.x`: bump `PATCH` for bug fixes / upstream patch syncs; bump `MINOR` for new features, upstream minor/major syncs, or breaking CLI/`--json` changes; docs/CI-only changes do not cut a release.
      - Promote to `1.0.0` only after: (1) verifying an end-to-end Release install → in-app auto-update, (2) declaring CLI `--json` stable, and (3) two consecutive green release pipeline runs. After `1.0.0`, follow standard SemVer.
-   - **Shared Upstream Schema & Protocol Versions**: `migrations.rs` (`LATEST_VERSION`), `sync_metadata.rs` (`SCHEMA_VERSION`, `APP_MIN_VERSION`), and `merge/protocol.rs` (`MERGE_PROTOCOL_VERSION`) are shared with upstream and must NOT be incremented independently by the Fork (nor compared against Fork `0.x` app versions).
-   - **5-File Sync & Gate**: Version bumps must stay synchronized across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, plus `CHANGELOG.md` and `CHANGELOG-zh.md` (via `npm run release:prepare -- <patch|minor|major|x.y.z>` on `chore/release-vX.Y.Z`, checked by `npm run lint` and `npm run release:check -- --tag vX.Y.Z` in `.github/workflows/release.yml`).
+   - **5-File Sync & Gate**: Version bumps must stay synchronized across the 5 manifest/lock files plus `CHANGELOG.md` and `CHANGELOG-zh.md` (via `npm run release:prepare -- <patch|minor|major|x.y.z>` on `chore/release-vX.Y.Z`, checked by `npm run lint` and `npm run release:check -- --tag vX.Y.Z` in `.github/workflows/release.yml`).
    - **Tag & Rollback Discipline**: Push annotated tags (`vX.Y.Z`) on `main` individually (`git push origin vX.Y.Z`, never `--tags`/`--follow-tags`). Never delete/retag or reuse a published version; if a faulty release ships, mark it pre-release and patch forward (`X.Y.(Z+1)`).
    - This fork intentionally diverges from upstream `skills-manager` naming (`productName: "skills-master"`, `identifier: "com.skillsmaster.desktop"`, binary `skills-master-cli`, `~/.skills-master`, `<config_dir>/skills-master/`, `skills-master.db`) so it installs and runs side-by-side with upstream `Skills Manager` without overwriting configs, libraries, or single-instance locks (see `[Fork-004]`). Internal protocol markers (`skills/.skills-manager/`, `refs/skills-manager/*`, `scenarios*` SQLite tables) remain unchanged for Git Backup compatibility.
    - Do not modify `CHANGELOG.md` / `CHANGELOG-zh.md` with an `[Unreleased]` section for ordinary dev commits unless preparing a release.
@@ -143,8 +149,11 @@ Repository guidance for developing and maintaining **Skills Master** (personal f
 Run the checks matching what changed (mirrors `.github/workflows/frontend.yml` and `.github/workflows/test.yml`):
 
 ```bash
-# Frontend lint (ESLint + UI spec + i18n)
+# Frontend lint (ESLint + UI spec + i18n + version consistency)
 npm run lint
+
+# Strict release version & tag gate
+npm run release:check -- --tag v0.1.0
 
 # Frontend unit/component tests (Vitest)
 npm test
@@ -177,7 +186,7 @@ npm run cli -- --help
    - `origin` 必须指向个人 Fork 仓库（`https://github.com/Pathto1804/skills-master.git`），`upstream` 指向原仓库（`https://github.com/xingkongliang/skills-manager.git`）。
 2. **严禁向 `upstream` 推送或提 PR**：
    - **绝对禁止**执行 `git push upstream ...`，或任何将本地修改推送到 `xingkongliang/skills-manager` 的操作。
-   - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。
+   - `upstream` 仅用于只读拉取与同步上游代码（如 `git fetch upstream`、`git merge upstream/main`）。为防止上游 `v1.*` 标签污染本地 `refs/tags/v*` 与 `origin`，维护者本机克隆已配置 `git config remote.upstream.tagopt --no-tags` 与 `git config --add remote.upstream.fetch '+refs/tags/*:refs/tags/upstream/*'`（新克隆或换机后需重新执行）。
    - 使用 `gh pr create` 等命令时，GitHub CLI 可能默认将 `upstream`（原仓库）设为 PR 目标仓库；**严禁向原仓库创建 PR**，在个人 Fork 内创建 PR 必须显式指定 `--repo Pathto1804/skills-master`（维护者本机克隆已执行 `gh repo set-default Pathto1804/skills-master` 锁定默认仓库，对应 `.git/config` 中 `remote.origin.gh-resolved = base`；新克隆或换机后需重新执行）。
 3. **禁止裸 `git push`**：
    - 推送时必须显式写出个人远端和分支名（如 `git push origin main` 或 `git push -u origin <branch>`），并先确认当前分支的 tracking remote 并非 `upstream`。

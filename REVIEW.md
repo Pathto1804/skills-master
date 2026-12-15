@@ -1,4 +1,4 @@
-# Reviewing changes to Skills Manager
+# Reviewing changes to Skills Master
 
 For anyone reviewing a pull request here, human or AI. Every item below comes
 from a defect we have actually found in this repository; the issue and PR
@@ -34,10 +34,10 @@ metadata, migrates data, or touches release and CI. In practice, any change to:
 |---|---|
 | `core/sync_engine.rs`, `core/scenario_service.rs`, `core/installer.rs`, `commands/projects.rs`, `commands/skills.rs` (install / update / delete) | Install, update and removal of deployed skills (#363, #435, #554) |
 | `core/sync_metadata.rs` | Startup reindex rebuilds the database from metadata: anything written to the DB but not to metadata is gone at the next launch (#553) |
-| `core/git_fetcher.rs`, `core/git_backup.rs`, `core/auto_backup.rs`, `core/repo_lock.rs`, `core/git2_engine.rs` | Cache slots, locks, network git, clone and reclone (#429, #515, #519) |
-| `core/central_repo.rs`, `core/migrations.rs`, `core/content_hash.rs` | Library location, schema, and the hash that identifies stored content |
+| `core/git_fetcher.rs`, `core/git_backup.rs`, `core/auto_backup.rs`, `core/repo_lock.rs`, `core/git_command.rs`, `core/git_credentials.rs` | Cache slots, locks, system git transport, credentials, clone and reclone (#429, #515, #519) |
+| `core/central_repo.rs`, `core/migrations.rs`, `core/legacy_migration.rs`, `core/content_hash.rs` | Library location, shared upstream schema (`LATEST_VERSION`), legacy DB migration guards, and stored content hash |
 | `core/tool_adapters.rs`, when it **changes** an existing adapter's paths | Retargeting removes the old deployments; several adapters can share one directory |
-| `.github/workflows/**`, `scripts/prepare-release.mjs`, `src-tauri/tauri.conf.json`, dependency manifests | Release assets: the Homebrew cask and the Scoop Extras manifest fetch assets by name, and `productName` fixes those names; supply chain |
+| `.github/workflows/**`, `scripts/prepare-release.mjs`, `scripts/check-version.mjs`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `CHANGELOG*.md`, dependency manifests | Fork SemVer (`0.1.0+`, strict `MAJOR.MINOR.PATCH` within MSI `255.255.65535`, no pre-release suffixes), 5-file + bilingual CHANGELOG sync (`npm run release:check`), `productName: "skills-master"` asset names, updater signing, and shared upstream constants (`LATEST_VERSION`, `SCHEMA_VERSION`, `MERGE_PROTOCOL_VERSION`) |
 
 A Deep review runs the tests of the affected subsystem and gets Windows CI
 results for platform code. A behaviour fix that can be tested comes with a
@@ -92,10 +92,12 @@ Each of these has already happened in this repository.
 9. **Git cache.** The full and `-sparse` slots are not interchangeable. Every
    git command run on a cache needs a timeout and cancellation (see
    `run_git_watched`), and the slot must be locked first (#515, #519, #429).
-10. **Unrelated changes in the diff.** rustfmt churn, lockfile version drift,
+10. **Unrelated or invalid version changes in the diff.** rustfmt churn, lockfile version drift,
     committed screenshots or files under ignored paths, an `[Unreleased]`
     CHANGELOG section (entries are written at release time, in both
-    languages), workflow edits.
+    languages), pre-release version suffixes (`-beta`/`-rc`), independently
+    incremented `LATEST_VERSION` / `SCHEMA_VERSION` / `MERGE_PROTOCOL_VERSION`,
+    upstream `v1.*` tag pollution, or unapproved workflow edits.
 
 ## Before approving
 
