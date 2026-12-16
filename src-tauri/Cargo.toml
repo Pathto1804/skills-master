@@ -38,7 +38,7 @@ walkdir = "2.5"
 fs2 = "0.4"
 unicode-normalization = "0.1"
 caseless = "0.2"
-reqwest = { version = "0.12", features = ["blocking", "json"] }
+reqwest = { version = "0.12", features = ["blocking", "json", "socks"] }
 anyhow = "1.0"
 chrono = "0.4"
 gethostname = "1"
@@ -60,3 +60,4 @@ clap = { version = "4.5", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 junction = "2"
+windows-registry = "0.6"

@@ -23,10 +23,10 @@ pub async fn fetch_leaderboard(
         }
     }
 
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let board_type = LeaderboardType::from_str(&board);
     let skills = tauri::async_runtime::spawn_blocking(move || {
-        skillssh_api::fetch_leaderboard(board_type, proxy_url.as_deref())
+        skillssh_api::fetch_leaderboard(board_type, &proxy_config)
             .map_err(|e| AppError::network(format!("{e:#}")))
     })
     .await??;
@@ -45,11 +45,11 @@ pub async fn search_skillssh(
     limit: Option<usize>,
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<Vec<SkillsShSkill>, AppError> {
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let requested = limit.unwrap_or(60);
     let bounded = requested.clamp(1, 300);
     tauri::async_runtime::spawn_blocking(move || {
-        skillssh_api::search_skills(&query, bounded, proxy_url.as_deref())
+        skillssh_api::search_skills(&query, bounded, &proxy_config)
             .map_err(|e| AppError::network(format!("{e:#}")))
     })
     .await?

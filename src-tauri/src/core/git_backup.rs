@@ -8,39 +8,27 @@ use std::time::{Duration, Instant};
 use super::git_command::git_command;
 use super::git_credentials;
 use super::merge::protocol;
+use super::proxy::{self, ProxyConfig};
 use super::repo_lock::RepoLock;
 
-static PROXY_URL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static PROXY_CONFIG: OnceLock<Mutex<ProxyConfig>> = OnceLock::new();
 
-/// Sync the persisted proxy URL from settings. Called at the entry of backup
-/// commands (core code has no store access).
-pub fn set_proxy_url(proxy_url: Option<String>) {
-    *PROXY_URL
-        .get_or_init(|| Mutex::new(None))
+/// Sync the persisted proxy configuration into the core backup layer, which
+/// has no store access. Dynamic system probing happens when each network
+/// command is constructed, so a stale snapshot never leaks across operations.
+pub fn set_proxy_config(config: ProxyConfig) {
+    *PROXY_CONFIG
+        .get_or_init(|| Mutex::new(ProxyConfig::default()))
         .lock()
-        .unwrap_or_else(|e| e.into_inner()) = proxy_url
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .unwrap_or_else(|e| e.into_inner()) = config;
 }
 
-fn proxy_url() -> Option<String> {
-    PROXY_URL
-        .get_or_init(|| Mutex::new(None))
+fn proxy_config() -> ProxyConfig {
+    PROXY_CONFIG
+        .get_or_init(|| Mutex::new(ProxyConfig::default()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
-}
-
-fn proxy_config_args(proxy: Option<&str>) -> Vec<String> {
-    let Some(proxy) = proxy.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Vec::new();
-    };
-    vec![
-        "-c".to_string(),
-        format!("http.proxy={proxy}"),
-        "-c".to_string(),
-        format!("https.proxy={proxy}"),
-    ]
 }
 
 /// Upper bound for a single network round-trip against the backup remote
@@ -423,7 +411,7 @@ pub(crate) fn verify_remote_auth(skills_dir: &Path) -> Result<()> {
 /// "freshly created empty repository" from "existing backup to restore".
 pub fn remote_has_heads(url: &str) -> Result<bool> {
     let env = git_credentials::credential_env_for_url(url);
-    let mut cmd = configure_network_git_command(None, proxy_url().as_deref());
+    let mut cmd = configure_network_git_command(None, &proxy_config());
     cmd.args(["ls-remote", "--heads"]).arg(url);
     let output = run_network_git_command(cmd, "ls-remote", &env, NETWORK_TIMEOUT)?;
     if !output.status.success() {
@@ -1011,7 +999,7 @@ pub(crate) fn clone_into_unlocked(
 
     // Clone
     let env = git_credentials::credential_env_for_url(url);
-    let mut cmd = configure_network_git_command(None, proxy_url().as_deref());
+    let mut cmd = configure_network_git_command(None, &proxy_config());
     cmd.args(["-c", "init.defaultRefFormat=files", "clone"])
         .env_remove("GIT_DEFAULT_REF_FORMAT")
         .arg(url)
@@ -1783,7 +1771,7 @@ fn network_runner_extra_envs() -> Vec<(String, String)> {
 
 fn configure_network_git_command(
     dir: Option<&Path>,
-    proxy: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> std::process::Command {
     let mut cmd = git_command();
     if let Some(dir) = dir {
@@ -1792,9 +1780,7 @@ fn configure_network_git_command(
     for arg in network_runner_global_args() {
         cmd.arg(arg);
     }
-    for arg in proxy_config_args(proxy) {
-        cmd.arg(arg);
-    }
+    proxy::apply_git_proxy(&mut cmd, proxy_config);
     cmd
 }
 
@@ -1868,7 +1854,7 @@ fn run_git_env_killable_with_timeout(
     // low-speed flags on the URL text (reviewer point 2): every backup call
     // addresses `origin`, so sniffing args for `://` only ever matched the
     // test.
-    let mut cmd = configure_network_git_command(Some(dir), proxy_url().as_deref());
+    let mut cmd = configure_network_git_command(Some(dir), &proxy_config());
     cmd.args(args);
     let op_name = args.first().copied().unwrap_or("?");
     let output = run_network_git_command(cmd, op_name, envs, timeout)?;
@@ -3604,18 +3590,26 @@ mod tests {
     }
 
     #[test]
-    fn proxy_config_args_adds_http_and_https_flags_when_present() {
-        assert!(proxy_config_args(None).is_empty());
-        assert!(proxy_config_args(Some("")).is_empty());
-        assert!(proxy_config_args(Some("   ")).is_empty());
-        assert_eq!(
-            proxy_config_args(Some("  http://127.0.0.1:7890  ")),
-            vec![
-                "-c",
-                "http.proxy=http://127.0.0.1:7890",
-                "-c",
-                "https.proxy=http://127.0.0.1:7890",
-            ]
-        );
+    fn network_command_injects_manual_proxy_before_subcommand() {
+        let config = ProxyConfig::manual("http://127.0.0.1:7890");
+        let mut cmd = configure_network_git_command(Some(Path::new("/tmp/repo")), &config);
+        cmd.arg("fetch");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+        let fetch_index = args.iter().position(|a| a == "fetch").unwrap();
+        let http_index = args
+            .iter()
+            .position(|a| a == "http.proxy=http://127.0.0.1:7890")
+            .unwrap();
+        let https_index = args
+            .iter()
+            .position(|a| a == "https.proxy=http://127.0.0.1:7890")
+            .unwrap();
+        assert!(http_index < fetch_index);
+        assert!(https_index < fetch_index);
+        assert_eq!(args[http_index - 1], "-c");
+        assert_eq!(args[https_index - 1], "-c");
     }
 }

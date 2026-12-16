@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use reqwest::blocking::Client;
+use super::proxy::{self, ProxyConfig};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
@@ -78,9 +79,9 @@ pub fn is_site_ref(input: &str) -> bool {
     parse_site_ref(input).is_ok()
 }
 
-pub fn download_site_skill(input: &str, proxy_url: Option<&str>) -> Result<DownloadedSkill> {
+pub fn download_site_skill(input: &str, proxy_config: &ProxyConfig) -> Result<DownloadedSkill> {
     let site = parse_site_ref(input)?;
-    let client = site_client(proxy_url)?;
+    let client = site_client(proxy_config)?;
     let index = fetch_index(&client, &site.source_url)?;
     let entry = index
         .payload
@@ -130,16 +131,12 @@ pub fn cleanup_temp(temp_dir: &Path) {
 
 /// Every request, redirects included, must stay on HTTPS: a v1 file list
 /// carries no digest, so the connection is all that vouches for its content.
-fn site_client(proxy_url: Option<&str>) -> Result<Client> {
-    let mut builder = Client::builder()
+fn site_client(proxy_config: &ProxyConfig) -> Result<Client> {
+    let builder = Client::builder()
         .user_agent("skills-master")
         .timeout(std::time::Duration::from_secs(30))
         .https_only(true);
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        if let Ok(proxy) = reqwest::Proxy::all(proxy) {
-            builder = builder.proxy(proxy);
-        }
-    }
+    let builder = proxy::configure_blocking_client_builder(builder, proxy_config);
     builder.build().context("Failed to build the website download client")
 }
 

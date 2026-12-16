@@ -1,4 +1,5 @@
 use super::git_command::git_command;
+use super::proxy::{self, ProxyConfig};
 use crate::core::central_repo;
 use crate::core::skill_metadata;
 use anyhow::{bail, Context, Result};
@@ -120,6 +121,38 @@ fn repo_cache_dir_for(url: &str, sparse: bool) -> PathBuf {
         short.to_string()
     };
     central_repo::cache_dir().join("repos").join(name)
+}
+
+/// Remove proxy entries that older versions baked into the app's private
+/// cache repositories (a historical `git clone -c` bug). The canonical-path
+/// guard refuses anything outside the private cache root.
+pub(crate) fn cleanup_stale_cache_proxy(
+    cache_root: &Path,
+    repo_dir: &Path,
+) -> Result<()> {
+    let root = cache_root
+        .canonicalize()
+        .with_context(|| format!("Failed to resolve cache root {}", cache_root.display()))?;
+    let target = repo_dir
+        .canonicalize()
+        .with_context(|| format!("Failed to resolve cache repository {}", repo_dir.display()))?;
+    if !target.starts_with(&root) || target == root {
+        bail!(
+            "Refusing to clean proxy config outside private cache directory: {}",
+            target.display()
+        );
+    }
+    for key in ["http.proxy", "https.proxy"] {
+        // Missing keys exit non-zero; that is the normal case and is ignored.
+        let _ = git_command()
+            .arg("-C")
+            .arg(&target)
+            .args(["config", "--local", "--unset-all", key])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
 }
 
 /// Upper bound on the whole repo cache.
@@ -343,7 +376,7 @@ fn try_update_cached_repo(
     cached: &Path,
     url: &str,
     branch: Option<&str>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     cancel: Option<&Arc<AtomicBool>>,
     on_progress: &Option<ProgressCallback>,
 ) -> Result<bool> {
@@ -375,17 +408,13 @@ fn try_update_cached_repo(
         cb("Updating cached repository…");
     }
 
-    // `-c` is a *global* git option: `git fetch -c key=value` is rejected with
-    // "unknown switch `c`", so it has to precede the subcommand. It used to sit
-    // after `fetch`, which made every cache refresh fail outright whenever a
-    // proxy was configured — those users re-cloned the whole repository on every
-    // install and update instead of ever reusing the cache.
+    // Legacy cache repos may carry stale proxy entries from older clones.
+    cleanup_stale_cache_proxy(&central_repo::cache_dir(), cached)?;
+
+    // `-c` is a *global* git option: it must precede the subcommand.
     let mut fetch_cmd = git_command();
     fetch_cmd.arg("-C").arg(cached);
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        fetch_cmd.arg("-c").arg(format!("http.proxy={proxy}"));
-        fetch_cmd.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
+    proxy::apply_git_proxy(&mut fetch_cmd, proxy);
     fetch_cmd.arg("fetch").arg("--depth").arg("1");
     fetch_cmd.arg("origin");
     if let Some(branch) = branch {
@@ -448,7 +477,7 @@ fn try_update_cached_repo(
         match run_git_watched_at(
             cached,
             &["reset", "--hard", target],
-            proxy_url,
+            proxy,
             cancel,
             &None,
         ) {
@@ -549,19 +578,19 @@ pub fn clone_repo_ref(
     url: &str,
     branch: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
 ) -> Result<PathBuf> {
-    clone_repo_ref_with_progress(url, branch, cancel, proxy_url, None)
+    clone_repo_ref_with_progress(url, branch, cancel, proxy, None)
 }
 
 pub fn clone_repo_ref_with_progress(
     url: &str,
     branch: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: Option<ProgressCallback>,
 ) -> Result<PathBuf> {
-    clone_repo_ref_scoped(url, branch, None, cancel, proxy_url, on_progress)
+    clone_repo_ref_scoped(url, branch, None, cancel, proxy, on_progress)
 }
 
 /// Clone `url`, narrowed to `subpath` when one is known.
@@ -582,11 +611,11 @@ pub fn clone_repo_ref_scoped(
     branch: Option<&str>,
     subpath: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: Option<ProgressCallback>,
 ) -> Result<PathBuf> {
     if let Some(subpath) = sparse_pattern(subpath) {
-        match clone_repo_sparse(url, branch, &subpath, cancel, proxy_url, &on_progress) {
+        match clone_repo_sparse(url, branch, &subpath, cancel, proxy, &on_progress) {
             Ok(dir) => return Ok(dir),
             Err(e) if is_cancellation(&e) => return Err(e),
             Err(e) => {
@@ -597,7 +626,7 @@ pub fn clone_repo_ref_scoped(
         }
     }
 
-    clone_repo_full(url, branch, cancel, proxy_url, on_progress)
+    clone_repo_full(url, branch, cancel, proxy, on_progress)
 }
 
 /// Whether an error is a user cancellation rather than a fault worth retrying
@@ -649,7 +678,7 @@ fn clone_repo_sparse(
     branch: Option<&str>,
     subpath: &str,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: &Option<ProgressCallback>,
 ) -> Result<PathBuf> {
     let cached_dir = repo_cache_dir_for(url, true);
@@ -659,19 +688,19 @@ fn clone_repo_sparse(
     // expensive, and they are shared. The lock holds until this call's copy is
     // taken, so a later install re-scoping the worktree cannot disturb it.
     let reusable = cached_dir.exists()
-        && try_update_cached_repo(&cached_dir, url, branch, proxy_url, cancel, on_progress)?;
+        && try_update_cached_repo(&cached_dir, url, branch, proxy, cancel, on_progress)?;
 
     if !reusable {
         let _ = std::fs::remove_dir_all(&cached_dir);
         prune_repo_cache(&cached_dir);
-        sparse_clone_into(&cached_dir, url, branch, cancel, proxy_url, on_progress).inspect_err(
+        sparse_clone_into(&cached_dir, url, branch, cancel, proxy, on_progress).inspect_err(
             |_| {
                 let _ = std::fs::remove_dir_all(&cached_dir);
             },
         )?;
     }
 
-    set_sparse_scope(&cached_dir, subpath, cancel, proxy_url, on_progress)?;
+    set_sparse_scope(&cached_dir, subpath, cancel, proxy, on_progress)?;
 
     // `sparse-checkout set` succeeds on a path the repository does not have — it
     // just leaves that path absent, keeping the root files cone mode always
@@ -688,7 +717,7 @@ fn sparse_clone_into(
     url: &str,
     branch: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: &Option<ProgressCallback>,
 ) -> Result<()> {
     if let Some(cb) = on_progress {
@@ -699,6 +728,9 @@ fn sparse_clone_into(
     }
 
     let mut command = git_command();
+    // Global `-c` proxy flags must precede the subcommand; this also avoids
+    // persisting the proxy into the private cache's `.git/config`.
+    proxy::apply_git_proxy(&mut command, proxy);
     command
         .arg("clone")
         .arg("--filter=blob:none")
@@ -706,12 +738,6 @@ fn sparse_clone_into(
         .arg("--sparse")
         .arg("--depth")
         .arg("1");
-    // `git clone -c` applies the value before the initial fetch, so unlike
-    // `git fetch` this really does route the clone through the proxy.
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        command.arg("-c").arg(format!("http.proxy={proxy}"));
-        command.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
     if let Some(branch) = branch {
         command.arg("--branch").arg(branch);
     }
@@ -727,7 +753,7 @@ fn set_sparse_scope(
     cached: &Path,
     subpath: &str,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: &Option<ProgressCallback>,
 ) -> Result<()> {
     // `--cone` is explicit because cone mode is only the default on newer git,
@@ -736,11 +762,11 @@ fn set_sparse_scope(
     run_git_watched_at(
         cached,
         &["sparse-checkout", "set", "--cone", subpath],
-        proxy_url,
+        proxy,
         cancel,
         on_progress,
     )?;
-    run_git_watched_at(cached, &["checkout"], proxy_url, cancel, on_progress)
+    run_git_watched_at(cached, &["checkout"], proxy, cancel, on_progress)
 }
 
 /// Whether the narrow checkout produced a skill at exactly `subpath`.
@@ -858,16 +884,13 @@ fn copy_dir_contents(src: &Path, dst: &Path, cancel: Option<&Arc<AtomicBool>>) -
 fn run_git_watched_at(
     dir: &Path,
     args: &[&str],
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     cancel: Option<&Arc<AtomicBool>>,
     on_progress: &Option<ProgressCallback>,
 ) -> Result<()> {
     let mut command = git_command();
     command.arg("-C").arg(dir);
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        command.arg("-c").arg(format!("http.proxy={proxy}"));
-        command.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
+    proxy::apply_git_proxy(&mut command, proxy);
     command.args(args);
     run_git_watched(command, cancel, on_progress)
 }
@@ -939,7 +962,7 @@ fn clone_repo_full(
     url: &str,
     branch: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
     on_progress: Option<ProgressCallback>,
 ) -> Result<PathBuf> {
     let cached_dir = repo_cache_dir(url);
@@ -947,7 +970,7 @@ fn clone_repo_full(
 
     // Try cached repo first.
     if cached_dir.exists() {
-        match try_update_cached_repo(&cached_dir, url, branch, proxy_url, cancel, &on_progress) {
+        match try_update_cached_repo(&cached_dir, url, branch, proxy, cancel, &on_progress) {
             Ok(true) => return materialize_cached_repo(&cached_dir, cancel),
             Ok(false) => { /* cache invalid, fall through to clone */ }
             Err(e) => {
@@ -967,11 +990,8 @@ fn clone_repo_full(
     let timeout = Duration::from_secs(CLONE_TIMEOUT_SECS);
 
     let mut command = git_command();
+    proxy::apply_git_proxy(&mut command, proxy);
     command.arg("clone").arg("--depth").arg("1");
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        command.arg("-c").arg(format!("http.proxy={proxy}"));
-        command.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
     if let Some(branch) = branch {
         command.arg("--branch").arg(branch);
     }
@@ -1064,9 +1084,9 @@ pub fn get_head_revision(repo_dir: &Path) -> Result<String> {
 pub fn resolve_remote_revision(
     url: &str,
     branch: Option<&str>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
 ) -> Result<String> {
-    resolve_remote_revision_with_git(url, branch, proxy_url)
+    resolve_remote_revision_with_git(url, branch, proxy)
 }
 
 /// Which `(revision, subpath)` pairs hold exactly the same directory at `head`.
@@ -1093,7 +1113,7 @@ pub fn unchanged_subtrees(
     url: &str,
     head: &str,
     installed: &HashSet<(String, String)>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
 ) -> Result<HashSet<(String, String)>> {
     // Revisions reach the command line, so only full object ids get there.
     let is_object_id = |rev: &str| rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
@@ -1115,7 +1135,7 @@ pub fn unchanged_subtrees(
         revs.dedup();
         let mut args = vec!["fetch", "--no-tags", "--depth=1", "--filter=blob:none", url];
         args.extend(revs);
-        run_git_watched_at(&temp, &args, proxy_url, None, &None)?;
+        run_git_watched_at(&temp, &args, proxy, None, &None)?;
 
         let repo = Repository::open_bare(&temp)?;
         // The directory's tree, then the `.gitattributes` entry (or its absence)
@@ -1402,7 +1422,7 @@ fn split_tree_branch_path(path: &str, known_branches: &[String]) -> (String, Opt
 /// with multi-segment paths, queries `git ls-remote --heads` to resolve which
 /// segments belong to the branch and which to the subpath. Falls back to the
 /// optimistic (single-segment-branch) parse on network failure.
-pub fn parse_git_source_resolved(url: &str, proxy_url: Option<&str>) -> ParsedGitSource {
+pub fn parse_git_source_resolved(url: &str, proxy: &ProxyConfig) -> ParsedGitSource {
     let mut parsed = parse_git_source(url);
     let original_url = parsed.original_url.clone();
 
@@ -1414,7 +1434,7 @@ pub fn parse_git_source_resolved(url: &str, proxy_url: Option<&str>) -> ParsedGi
         return parsed;
     }
 
-    let known = match list_remote_ref_names(&clone_url, proxy_url) {
+    let known = match list_remote_ref_names(&clone_url, proxy) {
         Ok(refs) if !refs.is_empty() => refs,
         Ok(_) => {
             log::warn!(
@@ -1456,12 +1476,9 @@ impl RemoteRefNames {
     }
 }
 
-fn list_remote_ref_names(url: &str, proxy_url: Option<&str>) -> Result<RemoteRefNames> {
+fn list_remote_ref_names(url: &str, proxy: &ProxyConfig) -> Result<RemoteRefNames> {
     let mut cmd = git_command();
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        cmd.arg("-c").arg(format!("http.proxy={proxy}"));
-        cmd.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
+    proxy::apply_git_proxy(&mut cmd, proxy);
     let output = cmd
         .args(["ls-remote", "--heads", "--tags", url])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1545,14 +1562,11 @@ fn select_remote_revision(stdout: &str, candidates: &[String]) -> Option<String>
 fn resolve_remote_revision_with_git(
     url: &str,
     branch: Option<&str>,
-    proxy_url: Option<&str>,
+    proxy: &ProxyConfig,
 ) -> Result<String> {
     let candidates = candidate_ref_names(branch);
     let mut cmd = git_command();
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        cmd.arg("-c").arg(format!("http.proxy={proxy}"));
-        cmd.arg("-c").arg(format!("https.proxy={proxy}"));
-    }
+    proxy::apply_git_proxy(&mut cmd, proxy);
     cmd.args(["ls-remote", url]);
     cmd.args(&candidates);
     let output = cmd
@@ -1916,7 +1930,7 @@ mod tests {
         } else {
             format!("file:///{raw}")
         };
-        let err = resolve_remote_revision(&url, None, None).unwrap_err();
+        let err = resolve_remote_revision(&url, None, &ProxyConfig::direct()).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
             msg.contains("git ls-remote exited with") && msg.contains("does not appear to be a git repository"),
@@ -2309,8 +2323,14 @@ mod tests {
     fn a_cancelled_git_run_reports_itself_as_a_cancellation() {
         let tmp = tempdir().unwrap();
         let cancel = Arc::new(AtomicBool::new(true));
-        let err = run_git_watched_at(tmp.path(), &["status"], None, Some(&cancel), &None)
-            .expect_err("a set cancel flag must abort the run");
+        let err = run_git_watched_at(
+            tmp.path(),
+            &["status"],
+            &ProxyConfig::direct(),
+            Some(&cancel),
+            &None,
+        )
+        .expect_err("a set cancel flag must abort the run");
         assert!(is_cancellation(&err), "got {err}");
     }
 
@@ -2379,9 +2399,15 @@ mod tests {
         let tmp = tempdir().unwrap();
         central_repo::set_test_base_dir_override(Some(tmp.path().to_path_buf()));
 
-        let checkout =
-            clone_repo_ref_scoped(SPARSE_REPO, None, Some(SPARSE_SUBPATH), None, None, None)
-                .expect("narrow clone must succeed against a filter-capable remote");
+        let checkout = clone_repo_ref_scoped(
+            SPARSE_REPO,
+            None,
+            Some(SPARSE_SUBPATH),
+            None,
+            &ProxyConfig::default(),
+            None,
+        )
+        .expect("narrow clone must succeed against a filter-capable remote");
 
         assert!(
             checkout.join(SPARSE_SUBPATH).join("SKILL.md").is_file(),
@@ -2417,9 +2443,15 @@ mod tests {
 
         // A second skill from the same repo reuses the cache — its objects are
         // what cost something — and re-scopes the worktree to itself.
-        let second =
-            clone_repo_ref_scoped(SPARSE_REPO, None, Some(SPARSE_SIBLING), None, None, None)
-                .expect("a second skill must reuse the cache");
+        let second = clone_repo_ref_scoped(
+            SPARSE_REPO,
+            None,
+            Some(SPARSE_SIBLING),
+            None,
+            &ProxyConfig::default(),
+            None,
+        )
+        .expect("a second skill must reuse the cache");
         assert!(second.join(SPARSE_SIBLING).join("SKILL.md").is_file());
         assert!(
             !second.join(SPARSE_SUBPATH).exists(),
@@ -2439,8 +2471,15 @@ mod tests {
 
         // `skills` holds skills but is not one. Narrowing to it would leave the
         // locator search looking at a fraction of the repository.
-        let checkout = clone_repo_ref_scoped(SPARSE_REPO, None, Some("skills"), None, None, None)
-            .expect("a container subpath must degrade to a full checkout");
+        let checkout = clone_repo_ref_scoped(
+            SPARSE_REPO,
+            None,
+            Some("skills"),
+            None,
+            &ProxyConfig::default(),
+            None,
+        )
+        .expect("a container subpath must degrade to a full checkout");
 
         assert!(checkout.join(SPARSE_SUBPATH).join("SKILL.md").is_file());
         assert!(
@@ -2467,7 +2506,7 @@ mod tests {
             None,
             Some("skills/this-skill-does-not-exist"),
             None,
-            None,
+            &ProxyConfig::default(),
             None,
         )
         .expect("a stale subpath must degrade to a full checkout, not an error");
@@ -2760,5 +2799,77 @@ mod tests {
             "eviction moves on to the next candidate instead of giving up"
         );
         drop(held);
+    }
+
+    // ── stale cache proxy cleanup ──
+
+    fn init_repo_with_proxy(repo: &Path) {
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(repo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        for (key, value) in [
+            ("http.proxy", "http://127.0.0.1:7890"),
+            ("https.proxy", "http://127.0.0.1:7890"),
+        ] {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["config", "--local", key, value])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
+    fn local_proxy(repo: &Path, key: &str) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["config", "--local", "--get", key])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn cleanup_stale_cache_proxy_clears_local_entries_under_cache_root() {
+        let tmp = tempdir().unwrap();
+        let cache_root = tmp.path().join("cache");
+        let repo = cache_root.join("repos").join("slot");
+        fs::create_dir_all(repo.parent().unwrap()).unwrap();
+        init_repo_with_proxy(&repo);
+        assert_eq!(local_proxy(&repo, "http.proxy"), "http://127.0.0.1:7890");
+        assert_eq!(local_proxy(&repo, "https.proxy"), "http://127.0.0.1:7890");
+
+        cleanup_stale_cache_proxy(&cache_root, &repo).unwrap();
+
+        assert_eq!(local_proxy(&repo, "http.proxy"), "");
+        assert_eq!(local_proxy(&repo, "https.proxy"), "");
+    }
+
+    #[test]
+    fn cleanup_stale_cache_proxy_refuses_paths_outside_cache_root() {
+        let tmp = tempdir().unwrap();
+        let cache_root = tmp.path().join("cache");
+        fs::create_dir_all(&cache_root).unwrap();
+        let outside = tmp.path().join("user-project");
+        init_repo_with_proxy(&outside);
+
+        let err = cleanup_stale_cache_proxy(&cache_root, &outside).unwrap_err();
+        assert!(err.to_string().contains("outside private cache"));
+        assert_eq!(
+            local_proxy(&outside, "http.proxy"),
+            "http://127.0.0.1:7890"
+        );
+        assert_eq!(
+            local_proxy(&outside, "https.proxy"),
+            "http://127.0.0.1:7890"
+        );
+
+        // The cache root itself is not a cache slot either.
+        assert!(cleanup_stale_cache_proxy(&cache_root, &cache_root).is_err());
     }
 }

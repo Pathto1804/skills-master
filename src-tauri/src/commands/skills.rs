@@ -14,6 +14,7 @@ use crate::core::{
     file_manager, git_fetcher,
     install_cancel::InstallCancelRegistry,
     installer, path_guard,
+    proxy::ProxyConfig,
     repo_lock::RepoLock,
     scanner, scenario_service,
     skill_metadata::{self, is_valid_skill_dir},
@@ -460,7 +461,7 @@ pub async fn get_source_skill_document(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<SourceSkillDocumentDto, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
         let skill = store
             .get_skill_by_id(&skill_id)
@@ -503,7 +504,7 @@ pub async fn get_source_skill_document(
         let remote_revision = git_fetcher::resolve_remote_revision(
             &git_source.clone_url,
             git_source.branch.as_deref(),
-            proxy_url.as_deref(),
+            &proxy_config,
         )
         .map_err(AppError::git)?;
 
@@ -512,7 +513,7 @@ pub async fn get_source_skill_document(
             git_source.branch.as_deref(),
             git_source.subpath.as_deref(),
             None,
-            proxy_url.as_deref(),
+            &proxy_config,
             None,
         )
         .map_err(AppError::classify_git_error)?;
@@ -873,7 +874,7 @@ pub async fn get_skill_source_diff(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<SkillSourceDiffDto, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
         let skill = store
             .get_skill_by_id(&skill_id)
@@ -919,7 +920,7 @@ pub async fn get_skill_source_diff(
         let remote_revision = git_fetcher::resolve_remote_revision(
             &git_source.clone_url,
             git_source.branch.as_deref(),
-            proxy_url.as_deref(),
+            &proxy_config,
         )
         .map_err(AppError::git)?;
 
@@ -928,7 +929,7 @@ pub async fn get_skill_source_diff(
             git_source.branch.as_deref(),
             git_source.subpath.as_deref(),
             None,
-            proxy_url.as_deref(),
+            &proxy_config,
             None,
         )
         .map_err(AppError::classify_git_error)?;
@@ -1215,13 +1216,13 @@ fn install_site_skill(
     store: &SkillStore,
     site_url: &str,
     name: Option<&str>,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
     emit_progress: &dyn Fn(&str),
     cancel: &AtomicBool,
 ) -> Result<(String, String), AppError> {
     emit_progress("cloning");
     let downloaded =
-        well_known::download_site_skill(site_url, proxy_url).map_err(AppError::network)?;
+        well_known::download_site_skill(site_url, proxy_config).map_err(AppError::network)?;
     let result = (|| -> Result<(String, String), AppError> {
         emit_progress("installing");
         let _lock = RepoLock::acquire_foreground("install website skill").map_err(AppError::db)?;
@@ -1342,7 +1343,7 @@ pub async fn install_git(
     app_handle: tauri::AppHandle,
 ) -> Result<(), AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let registry = cancel_registry.inner().clone();
     let cancel_key = repo_url.clone();
     let cancel = registry.register(&cancel_key);
@@ -1367,7 +1368,7 @@ pub async fn install_git(
                 &store,
                 &repo_url,
                 name.as_deref(),
-                proxy_url.as_deref(),
+                &proxy_config,
                 &emit_progress,
                 &cancel,
             );
@@ -1380,7 +1381,7 @@ pub async fn install_git(
         let outcome = (|| -> Result<(String, String), AppError> {
             git_fetcher::validate_git_url(&repo_url).map_err(AppError::git)?;
             emit_progress("cloning");
-            let parsed = git_fetcher::parse_git_source_resolved(&repo_url, proxy_url.as_deref());
+            let parsed = git_fetcher::parse_git_source_resolved(&repo_url, &proxy_config);
             let app_for_progress = app_handle.clone();
             let url_for_progress = repo_url.clone();
             let progress_cb: git_fetcher::ProgressCallback = Box::new(move |msg: &str| {
@@ -1400,7 +1401,7 @@ pub async fn install_git(
                 parsed.branch.as_deref(),
                 parsed.subpath.as_deref(),
                 Some(&cancel),
-                proxy_url.as_deref(),
+                &proxy_config,
                 Some(progress_cb),
             )
             .map_err(AppError::classify_git_error)?;
@@ -1450,7 +1451,7 @@ pub async fn install_from_skillssh(
     app_handle: tauri::AppHandle,
 ) -> Result<(), AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let registry = cancel_registry.inner().clone();
     let cancel_key_owned = format!("{}/{}", source, skill_id);
     let cancel = registry.register(&cancel_key_owned);
@@ -1479,7 +1480,7 @@ pub async fn install_from_skillssh(
                 &store,
                 &site_url,
                 None,
-                proxy_url.as_deref(),
+                &proxy_config,
                 &emit_progress,
                 &cancel,
             );
@@ -1510,7 +1511,7 @@ pub async fn install_from_skillssh(
                 &repo_url,
                 None,
                 Some(&cancel),
-                proxy_url.as_deref(),
+                &proxy_config,
                 Some(progress_cb),
             )
             .map_err(AppError::classify_git_error)?;
@@ -1568,7 +1569,7 @@ pub async fn preview_git_install(
     app_handle: tauri::AppHandle,
 ) -> Result<GitPreviewResult, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.get_setting("proxy_url").ok().flatten();
+    let proxy_config = store.proxy_config();
     let registry = cancel_registry.inner().clone();
     let cancel_key = repo_url.clone();
     let cancel = registry.register(&cancel_key);
@@ -1586,7 +1587,7 @@ pub async fn preview_git_install(
                     }),
                 )
                 .ok();
-            let downloaded = well_known::download_site_skill(&repo_url, proxy_url.as_deref())
+            let downloaded = well_known::download_site_skill(&repo_url, &proxy_config)
                 .map_err(AppError::network)?;
             let result = (|| -> Result<GitPreviewResult, AppError> {
                 if cancel.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1647,7 +1648,7 @@ pub async fn preview_git_install(
             )
             .ok();
 
-        let parsed = git_fetcher::parse_git_source_resolved(&repo_url, proxy_url.as_deref());
+        let parsed = git_fetcher::parse_git_source_resolved(&repo_url, &proxy_config);
         let app_for_progress = app_handle.clone();
         let url_for_progress = repo_url.clone();
         let progress_cb: git_fetcher::ProgressCallback = Box::new(move |msg: &str| {
@@ -1667,7 +1668,7 @@ pub async fn preview_git_install(
             parsed.branch.as_deref(),
             parsed.subpath.as_deref(),
             Some(&cancel),
-            proxy_url.as_deref(),
+            &proxy_config,
             Some(progress_cb),
         )
         .map_err(AppError::classify_git_error)?;
@@ -1732,7 +1733,7 @@ pub async fn confirm_git_install(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<BatchInstallSummary, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let summary = tauri::async_runtime::spawn_blocking(move || {
         let opts = options.unwrap_or_default();
         if well_known::is_site_ref(&repo_url) {
@@ -1818,7 +1819,7 @@ pub async fn confirm_git_install(
                 opts.new_preset_name.as_deref(),
             )?;
 
-            let parsed = git_fetcher::parse_git_source_resolved(&repo_url, proxy_url.as_deref());
+            let parsed = git_fetcher::parse_git_source_resolved(&repo_url, &proxy_config);
             let skill_dir = resolve_skill_dir(&temp_path, parsed.subpath.as_deref(), None)?;
             let all_dirs = collect_git_skill_dirs(&skill_dir);
             let revision = git_fetcher::get_head_revision(&temp_path).map_err(AppError::git)?;
@@ -1930,13 +1931,13 @@ pub async fn check_skill_update(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<ManagedSkillDto, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
         let force = force.unwrap_or(false);
         // Resolve first, take the lock second. Holding it across `ls-remote`
         // meant one check of a slow remote could occupy the repository for the
         // whole round-trip and fail every concurrent operation (#315).
-        let prefetched = prefetch_skill_remote(&store, &skill_id, force, proxy_url.as_deref());
+        let prefetched = prefetch_skill_remote(&store, &skill_id, force, &proxy_config);
         let _lock = RepoLock::acquire_foreground("check skill update").map_err(AppError::db)?;
         check_skill_update_internal_with_remote(&store, &skill_id, force, prefetched)
     })
@@ -1949,7 +1950,7 @@ pub async fn check_all_skill_updates(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<(), AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
         let force_check = force.unwrap_or(false);
         let skills = store.get_all_skills().map_err(AppError::db)?;
@@ -1991,7 +1992,7 @@ pub async fn check_all_skill_updates(
         let remote_revisions = if remotes.is_empty() {
             HashMap::new()
         } else {
-            resolve_remotes_concurrent(remotes, proxy_url.clone())
+            resolve_remotes_concurrent(remotes, proxy_config.clone())
         };
 
         // ── Phase B: apply the resolved revisions + local-source checks ──
@@ -2100,16 +2101,16 @@ fn installed_subtree(skill: &SkillRecord, source: &GitSkillSource) -> Option<(St
 fn resolve_remote(
     key: RemoteKey,
     installed: &HashSet<(String, String)>,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> PrefetchedRemote {
     let resolve = || {
-        git_fetcher::resolve_remote_revision(&key.clone_url, key.branch.as_deref(), proxy_url)
+        git_fetcher::resolve_remote_revision(&key.clone_url, key.branch.as_deref(), proxy_config)
             .map_err(|err| err.to_string())
     };
     let result = resolve();
     let (unchanged, comparison_error) = match &result {
         Ok(head) => {
-            match git_fetcher::unchanged_subtrees(&key.clone_url, head, installed, proxy_url) {
+            match git_fetcher::unchanged_subtrees(&key.clone_url, head, installed, proxy_config) {
                 Ok(unchanged) => (unchanged, None),
                 Err(err) => (HashSet::new(), Some(err.to_string())),
             }
@@ -2136,7 +2137,7 @@ pub fn prefetch_skill_remote(
     store: &SkillStore,
     skill_id: &str,
     force: bool,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> Option<PrefetchedRemote> {
     let skill = store.get_skill_by_id(skill_id).ok().flatten()?;
     if !matches!(skill.source_type.as_str(), "git" | "skillssh") {
@@ -2150,7 +2151,7 @@ pub fn prefetch_skill_remote(
     Some(resolve_remote(
         RemoteKey::from(source),
         &installed,
-        proxy_url,
+        proxy_config,
     ))
 }
 
@@ -2165,10 +2166,10 @@ const MAX_CHECK_CONCURRENCY: usize = 8;
 /// without aborting the batch.
 fn resolve_remotes_concurrent(
     remotes: HashMap<RemoteKey, HashSet<(String, String)>>,
-    proxy_url: Option<String>,
+    proxy_config: ProxyConfig,
 ) -> HashMap<RemoteKey, PrefetchedRemote> {
     resolve_concurrent(remotes.keys().cloned().collect(), |key| {
-        resolve_remote(key.clone(), &remotes[key], proxy_url.as_deref())
+        resolve_remote(key.clone(), &remotes[key], &proxy_config)
     })
 }
 
@@ -2221,7 +2222,7 @@ pub async fn update_skill(
     cancel_registry: State<'_, Arc<InstallCancelRegistry>>,
 ) -> Result<UpdateSkillResult, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let registry = cancel_registry.inner().clone();
     let cancel_key = format!("update:{}", skill_id);
     let cancel = registry.register(&cancel_key);
@@ -2232,7 +2233,7 @@ pub async fn update_skill(
             update_git_skill_internal(
                 &store,
                 &skill_id,
-                proxy_url.as_deref(),
+                &proxy_config,
                 Some(&cancel),
                 approved_removals.as_deref(),
             );
@@ -2264,7 +2265,7 @@ pub async fn batch_update_skills(
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<BatchUpdateSkillsResult, AppError> {
     let store = store.inner().clone();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
         let mut refreshed = 0usize;
         let mut unchanged = 0usize;
@@ -2286,7 +2287,7 @@ pub async fn batch_update_skills(
                     let outcome = update_git_skill_internal(
                         &store,
                         &skill_id,
-                        proxy_url.as_deref(),
+                        &proxy_config,
                         None,
                         None,
                     );
@@ -2572,7 +2573,7 @@ pub fn managed_skill_by_id(
 pub fn update_git_skill_internal(
     store: &SkillStore,
     skill_id: &str,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
     cancel: Option<&Arc<AtomicBool>>,
     approved_removals: Option<&str>,
 ) -> Result<UpdateSkillResult, AppError> {
@@ -2592,7 +2593,7 @@ pub fn update_git_skill_internal(
     let remote_revision = git_fetcher::resolve_remote_revision(
         &git_source.clone_url,
         git_source.branch.as_deref(),
-        proxy_url,
+        proxy_config,
     )
     .map_err(|e| {
         let message = e.to_string();
@@ -2614,7 +2615,7 @@ pub fn update_git_skill_internal(
         git_source.branch.as_deref(),
         git_source.subpath.as_deref(),
         cancel,
-        proxy_url,
+        proxy_config,
         None,
     )
     .map_err(AppError::classify_git_error)?;
@@ -2944,7 +2945,7 @@ pub fn set_git_source_internal(
     git_url: &str,
     subpath: Option<&str>,
     branch: Option<&str>,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
     force: bool,
     dry_run: bool,
 ) -> Result<SetSourceResult, AppError> {
@@ -2957,7 +2958,7 @@ pub fn set_git_source_internal(
     // an unvalidated URL would reach the network first. `install` validates its
     // raw input the same way.
     git_fetcher::validate_git_url(git_url).map_err(AppError::git)?;
-    let parsed = git_fetcher::parse_git_source_resolved(git_url, proxy_url);
+    let parsed = git_fetcher::parse_git_source_resolved(git_url, proxy_config);
 
     // An explicit flag wins over whatever the URL encodes. `--subpath ""` is the
     // caller saying "the skill is at the repo root", which is distinct from
@@ -2970,7 +2971,7 @@ pub fn set_git_source_internal(
     };
 
     let remote_revision =
-        git_fetcher::resolve_remote_revision(&parsed.clone_url, branch.as_deref(), proxy_url)
+        git_fetcher::resolve_remote_revision(&parsed.clone_url, branch.as_deref(), proxy_config)
             .map_err(|e| AppError::git(e.to_string()))?;
 
     let temp_dir = git_fetcher::clone_repo_ref_scoped(
@@ -2978,7 +2979,7 @@ pub fn set_git_source_internal(
         branch.as_deref(),
         subpath.as_deref(),
         None,
-        proxy_url,
+        proxy_config,
         None,
     )
     .map_err(AppError::classify_git_error)?;
@@ -3601,9 +3602,9 @@ pub fn check_skill_update_internal(
     store: &SkillStore,
     skill_id: &str,
     force: bool,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> Result<ManagedSkillDto, AppError> {
-    let prefetched = prefetch_skill_remote(store, skill_id, force, proxy_url);
+    let prefetched = prefetch_skill_remote(store, skill_id, force, proxy_config);
     check_skill_update_internal_with_remote(store, skill_id, force, prefetched)
 }
 
@@ -5691,7 +5692,7 @@ mod tests {
             result.skill.source_revision.as_deref(),
             Some(first.as_str())
         );
-        assert!(prefetch_skill_remote(&repo.store, "a", false, None).is_none());
+        assert!(prefetch_skill_remote(&repo.store, "a", false, &ProxyConfig::direct()).is_none());
         let dto = check_skill_update_internal_with_remote(
             &repo.store,
             "a",
@@ -5721,7 +5722,9 @@ mod tests {
 
         let head = commit_file(&dir, "skills/a/SKILL.md", "---\nname: a\n---\nchanged\n");
 
-        let check = |id: &str| check_skill_update_internal(&repo.store, id, true, None).unwrap();
+        let check = |id: &str| {
+            check_skill_update_internal(&repo.store, id, true, &ProxyConfig::direct()).unwrap()
+        };
         assert_eq!(check("a").update_status, "update_available");
         assert_eq!(check("b").update_status, "up_to_date");
         assert_eq!(check("root").update_status, "update_available");
@@ -5752,7 +5755,8 @@ mod tests {
         insert_monorepo_skill(&repo.store, "b", &url, Some("skills/b"), gone);
         commit_file(&dir, "skills/a/SKILL.md", "---\nname: a\n---\nchanged\n");
 
-        let err = check_skill_update_internal(&repo.store, "b", true, None).unwrap_err();
+        let err =
+            check_skill_update_internal(&repo.store, "b", true, &ProxyConfig::direct()).unwrap_err();
 
         let b = repo.store.get_skill_by_id("b").unwrap().unwrap();
         assert_eq!(b.update_status, "error");
@@ -5776,7 +5780,10 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let out = resolve_remotes_concurrent(HashMap::from([(key.clone(), installed)]), None);
+        let out = resolve_remotes_concurrent(
+            HashMap::from([(key.clone(), installed)]),
+            ProxyConfig::direct(),
+        );
 
         assert_eq!(
             out[&key].unchanged,

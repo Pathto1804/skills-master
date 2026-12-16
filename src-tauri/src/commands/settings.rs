@@ -10,7 +10,7 @@ use crate::core::{
     legacy_migration::{
         self, LegacyInstallInfo, LegacyMigrationOptions, LegacyMigrationResult,
     },
-    log_sanitize, scenario_service,
+    log_sanitize, proxy, scenario_service,
     skill_store::SkillStore,
     skillssh_api,
 };
@@ -178,14 +178,25 @@ pub async fn open_central_repo_folder() -> Result<(), AppError> {
 }
 
 #[tauri::command]
+pub async fn get_proxy_status(
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<proxy::ProxyStatus, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(proxy::build_proxy_status(&store.proxy_config()))
+    })
+    .await?
+}
+
+#[tauri::command]
 pub async fn check_app_update(
     app: tauri::AppHandle,
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<AppUpdateInfo, AppError> {
     let current_version = app.config().version.clone().unwrap_or_default();
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
-        let client = skillssh_api::build_http_client(proxy_url.as_deref(), 15);
+        let client = skillssh_api::build_http_client(&proxy_config, 15);
 
         let resp: serde_json::Value = client
             .get("https://api.github.com/repos/Pathto1804/skills-master/releases/latest")

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use regex::Regex;
+use super::proxy::{self, ProxyConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -37,23 +38,19 @@ impl LeaderboardType {
     }
 }
 
-pub fn build_http_client(proxy_url: Option<&str>, timeout_secs: u64) -> reqwest::blocking::Client {
-    let mut builder = reqwest::blocking::Client::builder()
+pub fn build_http_client(proxy_config: &ProxyConfig, timeout_secs: u64) -> reqwest::blocking::Client {
+    let builder = reqwest::blocking::Client::builder()
         .user_agent("skills-master")
         .timeout(std::time::Duration::from_secs(timeout_secs));
-    if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
-        if let Ok(p) = reqwest::Proxy::all(proxy) {
-            builder = builder.proxy(p);
-        }
-    }
+    let builder = proxy::configure_blocking_client_builder(builder, proxy_config);
     builder.build().unwrap_or_default()
 }
 
 pub fn fetch_leaderboard(
     board: LeaderboardType,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> Result<Vec<SkillsShSkill>> {
-    let client = build_http_client(proxy_url, 15);
+    let client = build_http_client(proxy_config, 15);
 
     let html = client
         .get(board.url())
@@ -217,9 +214,9 @@ fn parse_embedded_with_regex(html: &str, pattern: &Regex) -> Vec<SkillsShSkill> 
 pub fn search_skills(
     query: &str,
     limit: usize,
-    proxy_url: Option<&str>,
+    proxy_config: &ProxyConfig,
 ) -> Result<Vec<SkillsShSkill>> {
-    let client = build_http_client(proxy_url, 15);
+    let client = build_http_client(proxy_config, 15);
 
     let url = format!(
         "https://skills.sh/api/search?q={}&limit={}",

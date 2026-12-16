@@ -602,7 +602,7 @@ fn check_updates_from_tray<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         // mutates `skill_targets`. They're orthogonal, and sharing a lock
         // would silently drop preset clicks made during a long-running check.
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let proxy_url = store_for_task.proxy_url();
+            let proxy_config = store_for_task.proxy_config();
             let ids: Vec<String> = store_for_task
                 .get_all_skills()
                 .map_err(|e| e.to_string())?
@@ -620,7 +620,7 @@ fn check_updates_from_tray<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                     &store_for_task,
                     &skill_id,
                     true,
-                    proxy_url.as_deref(),
+                    &proxy_config,
                 );
                 let _repo_lock = match core::repo_lock::RepoLock::acquire("tray check skill update")
                 {
@@ -1117,6 +1117,7 @@ pub fn run() {
             // Settings
             commands::settings::get_settings,
             commands::settings::set_settings,
+            commands::settings::get_proxy_status,
             commands::settings::get_central_repo_path,
             commands::settings::get_central_repo_path_override,
             commands::settings::get_central_repo_pending_path,

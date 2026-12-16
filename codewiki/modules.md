@@ -14,11 +14,11 @@
 | `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程；Git 预览与本地文件夹批量导入统一通过 `BatchImportDialog` 承接显式可选归组与部署 |
 | `src/views/ProjectDetail.tsx` | 项目级工作区与 Linked Workspace 管理（双向对比、导入/导出、启用/禁用）；`PresetBar` 与 `AddSkillsSheet` 共享 `lastUsedExportAgents` 并前置展示可点击目标 Agent 胶囊 |
 | `src/views/Backup.tsx` | Git 备份、GitHub Device Flow 授权、快照版本恢复、冲突解决（keep mine / use remote / keep both） |
-| `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/SQLite 统一排序/自定义工具、代理、按技能对象合并开关、自动更新与日志导出 |
+| `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/SQLite 统一排序/自定义工具、网络代理三态模式（沿用系统代理 / 手动代理 / 直连，含实时探测状态、来源徽标、刷新与 PAC 提示）、按技能对象合并开关、自动更新与日志导出 |
 | `src/components/Sidebar.tsx` | 侧边栏路由导航、互斥 Preset 高亮、基于 SQLite `tool_order` 的 Agent 拖拽排序与共享 `agentDiskCounts` 徽章计数 |
 | `src/components/SkillDetailPanel.tsx`, `src/hooks/useSkillDetailActions.tsx`, `src/lib/localSkillStatus.ts` | 统一技能详情四段式侧栏（全局 Agents 真实部署开关、Presets 纯编组多选含快捷新建、项目工作区、来源与路径）及工作区本地差异叠加；共享更新/重链/标签/删除操作 hook 与本地同步状态徽章映射 |
 | `src/components/BatchImportDialog.tsx`, `BatchPresetDialog.tsx`, `BatchSyncAgentDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `PresetBar.tsx`, `src/lib/presetOverlap.ts`, `AddSkillsSheet.tsx`, `AddSkillsToPresetSheet.tsx`, `PresetDeployDialog.tsx`, `SortableSkillItem.tsx` | 统一成组导入预览/策展弹窗、三态批量 Preset 归属管理、双模式（部署/卸载）批量 Agent 弹窗、组头操作栏、重叠 Preset 卸载保护纯函数与 Toast 汇总、按来源分组勾选抽屉与显式部署/卸载弹层 |
-| `src/lib/tauri.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义 |
+| `src/lib/tauri.ts`, `src/lib/proxyConfig.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义；代理三态切换计划、URL 校验与状态展示纯函数 |
 | `src/i18n/index.ts`, `*.json` | 多语言初始化与语言回退（`en.json` 为基准，`zh.json` 必须全键对齐） |
 
 ## 2. Rust IPC 命令层（`src-tauri/src/commands/`）
@@ -34,7 +34,7 @@
 | `scan.rs` | 扫描本机各 Agent 目录发现技能并批量导入 |
 | `browse.rs` | skills.sh 排行榜与搜索接口代理 |
 | `git_backup.rs` | Git 备份初始化、远端配置、GitHub Device Flow、提交/拉取/推送/快照恢复/冲突解决 |
-| `settings.rs` | 通用设置读写、中央库路径变更、旧版 `Skills Manager` 探测与快照迁移（`detect_legacy_skills_manager`、`migrate_from_legacy_skills_manager`）、应用更新检查、诊断信息与日志 ZIP 导出、退出/重启/隐藏托盘 |
+| `settings.rs` | 通用设置读写、`get_proxy_status` 代理模式/系统探测状态查询、中央库路径变更、旧版 `Skills Manager` 探测与快照迁移（`detect_legacy_skills_manager`、`migrate_from_legacy_skills_manager`）、应用更新检查、诊断信息与日志 ZIP 导出、退出/重启/隐藏托盘 |
 
 ## 3. Rust 共享核心层（`src-tauri/src/core/`）
 
@@ -43,14 +43,15 @@
 | `app_state.rs` | 启动初始化入口（GUI / CLI）、`rebase_db_paths` / `repoint_symlinks`、`repoint_after_move`、旧版导入收尾、元数据为空时的库完整性保护；GUI 启动仅清理悬空 `active_scenario` 并对齐 `sync_mode`，不隐式部署 |
 | `central_repo.rs` | `repo-config.json` 读写、中央库与旧版库路径解析、跨启动迁移/旧版导入暂存标记、测试 override 隔离 |
 | `legacy_migration.rs` | 旧版 `Skills Manager` 探测、基于 `VACUUM INTO` 的只读在线快照、文件树与 `.secret.key` 复制、OS Keychain 凭据迁移与受控重启准备 |
-| `skill_store.rs`, `migrations.rs` | SQLite 持久化封装（5s `busy_timeout`、WAL、外键）与 Schema 迁移（`LATEST_VERSION = 9`），`SENSITIVE_KEYS` AES-256-GCM 加密 |
+| `skill_store.rs`, `migrations.rs` | SQLite 持久化封装（5s `busy_timeout`、WAL、外键）与 Schema 迁移（`LATEST_VERSION = 9`），`SENSITIVE_KEYS` AES-256-GCM 加密，`proxy_config()` 统一推导 `system`/`manual`/`direct` 与兼容旧版缺省值 |
+| `proxy.rs` | 网络代理单一事实源：`ProxyMode`/`ProxyConfig`/`SystemProxySnapshot`/`ProxySource`/`ProxyStatus`，动态探测（环境变量 → Windows 注册表 / macOS `scutil` / Linux `gsettings`）及 `reqwest` / 系统 `git` 注入适配 |
 | `sync_metadata.rs` | `.skills-manager/` 文件元数据读写（`schema.json`、`skills/`、`scenarios/`）及启动 `reindex_from_metadata` |
 | `sync_engine.rs` | 文件系统级部署（Symlink/Junction/Copy）、`ensure_dst_not_inside_src`、`TargetState` 识别与 `ReplacePolicy` 保护 |
 | `scenario_service.rs` | Preset/Scenario 级显式部署编排、共享目录引用计数保护、`cleanup_dangling_active_scenario` 与启动 `sync_mode` 对齐转换（GUI 启动与工具变更路径已解除对 `active_scenario` 隐式写盘依赖） |
 | `tool_adapters.rs`, `tool_service.rs` | 50+ 内置 Agent 适配器定义、`ToolCategory`（`Coding`/`Lobster`）、自定义工具与历史 key 迁移 |
 | `installer.rs`, `skill_metadata.rs`, `content_hash.rs` | 本地与压缩包提取、安全解压、`SKILL.md`/`skill.md` Frontmatter 解析、目录内容哈希 |
-| `git_backup.rs`, `auto_backup.rs`, `core/merge/` | 统一系统 `git` 备份（含 `proxy_url` 同步、设备身份、300s 联网超时控制）、防抖自动备份（120s quiet）、基于本地 `git2` 的对象级三方技能合并引擎（已移除 `git2_engine.rs`）；保留 `.skills-manager/` 与 `refs/skills-manager/*` 兼容协议 |
-| `repo_lock.rs`, `git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | 中央库并发锁（`.skills-master.lock`）、`git` 路径发现（`PATH` 优先 + 平台常见安装目录兜底）与隐藏 Windows 控制台 / AppImage `LD_LIBRARY_PATH` 清理的启动器、OS Keychain（`skills-master-git-backup`）+ `git-askpass.sh` 凭据注入、系统 `git` 缓存拉取与纯本地 `git2` 树读取 |
+| `git_backup.rs`, `auto_backup.rs`, `core/merge/` | 统一系统 `git` 备份（保存 `ProxyConfig` 并在每次联网命令动态注入 `-c`/子进程环境、设备身份、300s 联网超时控制）、防抖自动备份（120s quiet）、基于本地 `git2` 的对象级三方技能合并引擎（已移除 `git2_engine.rs`）；保留 `.skills-manager/` 与 `refs/skills-manager/*` 兼容协议 |
+| `repo_lock.rs`, `git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | 中央库并发锁（`.skills-master.lock`）、`git` 路径发现（`PATH` 优先 + 平台常见安装目录兜底）与隐藏 Windows 控制台 / AppImage `LD_LIBRARY_PATH` 清理的启动器、OS Keychain（`skills-master-git-backup`）+ `git-askpass.sh` 凭据注入、系统 `git` 缓存拉取（联网命令前置 `-c` 动态代理注入、中央库私有 `cache/` 路径守卫下的 `--local` 历史代理清理）与纯本地 `git2` 树读取 |
 | `file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | 带有自写静音窗口（1200ms）的文件监听器、后台自动更新检查器、CLI 桥接二进制发布器（`skills-master-cli`） |
 
 ## 4. CLI 入口（`src-tauri/src/bin/skills-master-cli.rs`）
