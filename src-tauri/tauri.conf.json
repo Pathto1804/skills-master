@@ -50,6 +50,15 @@
     ],
     "macOS": {
       "minimumSystemVersion": "10.15"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "English",
+          "SimpChinese"
+        ]
+      }
     }
   }
 }
