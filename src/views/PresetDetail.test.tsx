@@ -47,6 +47,45 @@ const tools: ToolInfo[] = [
     category: "coding",
     icon: null,
   },
+  {
+    key: "codex",
+    display_name: "Codex",
+    installed: true,
+    skills_dir: "/tmp/codex",
+    enabled: true,
+    is_custom: false,
+    has_path_override: false,
+    project_relative_skills_dir: null,
+    has_project_path_override: false,
+    category: "coding",
+    icon: null,
+  },
+  {
+    key: "gemini_cli",
+    display_name: "Gemini CLI",
+    installed: true,
+    skills_dir: "/tmp/gemini",
+    enabled: true,
+    is_custom: false,
+    has_path_override: false,
+    project_relative_skills_dir: null,
+    has_project_path_override: false,
+    category: "coding",
+    icon: null,
+  },
+  {
+    key: "openclaw",
+    display_name: "OpenClaw",
+    installed: true,
+    skills_dir: "/tmp/openclaw",
+    enabled: true,
+    is_custom: false,
+    has_path_override: false,
+    project_relative_skills_dir: null,
+    has_project_path_override: false,
+    category: "lobster",
+    icon: null,
+  },
 ];
 
 const skills: ManagedSkill[] = [
@@ -79,6 +118,15 @@ const skills: ManagedSkill[] = [
         status: "ok",
         synced_at: 1,
       },
+      {
+        id: "tc1",
+        skill_id: "alpha",
+        tool: "codex",
+        target_path: "/tmp/codex/alpha",
+        mode: "symlink",
+        status: "ok",
+        synced_at: 1,
+      },
     ],
     preset_ids: ["p1"],
     tags: [],
@@ -102,7 +150,17 @@ const skills: ManagedSkill[] = [
     created_at: 0,
     updated_at: 0,
     status: "ok",
-    targets: [],
+    targets: [
+      {
+        id: "tc2",
+        skill_id: "beta",
+        tool: "codex",
+        target_path: "/tmp/codex/beta",
+        mode: "symlink",
+        status: "ok",
+        synced_at: 1,
+      },
+    ],
     preset_ids: ["p1"],
     tags: [],
   },
@@ -262,5 +320,51 @@ describe("PresetDetail", () => {
     mocks.presetId = "missing-preset";
     await render("grid");
     expect(mocks.navigate).toHaveBeenCalledWith("/my-skills", { replace: true });
+  });
+
+  it("pre-selects the clicked coverage pill agent and resets to opt-in on header deploy", async () => {
+    const node = await render("grid");
+
+    const findButton = (root: ParentNode, text: string) =>
+      Array.from(root.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(text)
+      )!;
+
+    // Full coverage pill (Codex 2/2) pre-selects only Codex.
+    click(findButton(node, "Codex2/2"));
+    let dialog = node.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(findButton(dialog, "Codex").getAttribute("aria-pressed")).toBe("true");
+    expect(findButton(dialog, "Claude Code").getAttribute("aria-pressed")).toBe("false");
+    expect(findButton(dialog, "Gemini CLI").getAttribute("aria-pressed")).toBe("false");
+    expect(findButton(dialog, "OpenClaw").getAttribute("aria-pressed")).toBe("false");
+    expect(findButton(dialog, "presetDetail.deployDialog.deploy").hasAttribute("disabled")).toBe(true);
+    const undeployBtn = findButton(dialog, "presetDetail.deployDialog.undeploy");
+    expect(undeployBtn.hasAttribute("disabled")).toBe(false);
+    expect(undeployBtn.textContent).toContain('"count":2');
+
+    // Closing and opening from the header button yields zero selected agents.
+    click(findButton(dialog, "common.cancel"));
+    expect(node.querySelector('[role="dialog"]')).toBeNull();
+    click(findButton(node, "presetDetail.deployAction"));
+    dialog = node.querySelector<HTMLElement>('[role="dialog"]')!;
+    for (const name of ["Codex", "Claude Code", "Gemini CLI", "OpenClaw"]) {
+      expect(findButton(dialog, name).getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(findButton(dialog, "presetDetail.deployDialog.deploy").hasAttribute("disabled")).toBe(true);
+    expect(findButton(dialog, "presetDetail.deployDialog.undeploy").hasAttribute("disabled")).toBe(true);
+
+    // Closing and clicking another pill pre-selects only the new agent.
+    click(findButton(dialog, "common.cancel"));
+    click(findButton(node, "Gemini CLI0/2"));
+    dialog = node.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(findButton(dialog, "Gemini CLI").getAttribute("aria-pressed")).toBe("true");
+    expect(findButton(dialog, "Codex").getAttribute("aria-pressed")).toBe("false");
+    expect(findButton(dialog, "Claude Code").getAttribute("aria-pressed")).toBe("false");
+    expect(findButton(dialog, "OpenClaw").getAttribute("aria-pressed")).toBe("false");
+    const deployBtn = findButton(dialog, "presetDetail.deployDialog.deploy");
+    expect(deployBtn.hasAttribute("disabled")).toBe(false);
+    expect(deployBtn.textContent).toContain('"count":2');
+    expect(findButton(dialog, "presetDetail.deployDialog.undeploy").hasAttribute("disabled")).toBe(true);
   });
 });

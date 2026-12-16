@@ -42,6 +42,32 @@ const tools: ToolInfo[] = [
     icon: null,
   },
   {
+    key: "codex",
+    display_name: "Codex",
+    installed: true,
+    skills_dir: "/tmp/codex",
+    enabled: true,
+    is_custom: false,
+    has_path_override: false,
+    project_relative_skills_dir: null,
+    has_project_path_override: false,
+    category: "coding",
+    icon: null,
+  },
+  {
+    key: "disabled_tool",
+    display_name: "Disabled Tool",
+    installed: true,
+    skills_dir: "/tmp/disabled",
+    enabled: false,
+    is_custom: false,
+    has_path_override: false,
+    project_relative_skills_dir: null,
+    has_project_path_override: false,
+    category: "coding",
+    icon: null,
+  },
+  {
     key: "openclaw",
     display_name: "OpenClaw",
     installed: true,
@@ -124,36 +150,42 @@ afterEach(() => {
   cleanup();
 });
 
+function buttonByText(node: ParentNode, text: string) {
+  return Array.from(node.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes(text)
+  )!;
+}
+
 describe("PresetDeployDialog", () => {
-  it("pre-selects Coding agents with coverage counts and runs explicit deploy/undeploy", async () => {
+  it("defaults to zero selected agents and enables actions only after explicit selection", async () => {
     const onComplete = vi.fn(async () => {});
-    const onClose = vi.fn();
     const node = mount(
       <PresetDeployDialog
         open={true}
         preset={preset}
         skills={skills}
         tools={tools}
-        onClose={onClose}
+        onClose={vi.fn()}
         onComplete={onComplete}
       />
     );
 
-    const claudeBtn = Array.from(node.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Claude Code")
-    )!;
-    const openclawBtn = Array.from(node.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("OpenClaw")
-    )!;
-    expect(claudeBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(claudeBtn.textContent).toContain("1/2");
-    expect(openclawBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(openclawBtn.textContent).toContain("0/2");
+    for (const name of ["Claude Code", "Codex", "OpenClaw"]) {
+      expect(buttonByText(node, name).getAttribute("aria-pressed")).toBe("false");
+    }
+    const deployBtn = buttonByText(node, "presetDetail.deployDialog.deploy");
+    const undeployBtn = buttonByText(node, "presetDetail.deployDialog.undeploy");
+    expect(deployBtn.hasAttribute("disabled")).toBe(true);
+    expect(undeployBtn.hasAttribute("disabled")).toBe(true);
 
-    const deployBtn = Array.from(node.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("presetDetail.deployDialog.deploy")
-    )!;
+    const claudeBtn = buttonByText(node, "Claude Code");
+    expect(claudeBtn.textContent).toContain("1/2");
+    act(() => claudeBtn.click());
+    expect(claudeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(deployBtn.hasAttribute("disabled")).toBe(false);
     expect(deployBtn.textContent).toContain('"count":1');
+    expect(undeployBtn.hasAttribute("disabled")).toBe(false);
+    expect(undeployBtn.textContent).toContain('"count":1');
 
     await act(async () => {
       deployBtn.click();
@@ -165,11 +197,6 @@ describe("PresetDeployDialog", () => {
     });
 
     mocks.invoke.mockClear();
-    const undeployBtn = Array.from(node.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("presetDetail.deployDialog.undeploy")
-    )!;
-    expect(undeployBtn.textContent).toContain('"count":1');
-
     await act(async () => {
       undeployBtn.click();
     });
@@ -179,6 +206,70 @@ describe("PresetDeployDialog", () => {
       tool: "claude_code",
     });
   });
+
+  it("pre-selects only the Coding agent passed as initialToolKey", async () => {
+    const node = mount(
+      <PresetDeployDialog
+        open={true}
+        preset={preset}
+        skills={skills}
+        tools={tools}
+        initialToolKey="claude_code"
+        onClose={vi.fn()}
+        onComplete={vi.fn(async () => {})}
+      />
+    );
+
+    expect(buttonByText(node, "Claude Code").getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByText(node, "Codex").getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByText(node, "OpenClaw").getAttribute("aria-pressed")).toBe("false");
+
+    expect(buttonByText(node, "presetDetail.deployDialog.deploy").textContent).toContain('"count":1');
+    expect(buttonByText(node, "presetDetail.deployDialog.undeploy").textContent).toContain('"count":1');
+  });
+
+  it("pre-selects only the Lobster agent passed as initialToolKey", async () => {
+    const node = mount(
+      <PresetDeployDialog
+        open={true}
+        preset={preset}
+        skills={skills}
+        tools={tools}
+        initialToolKey="openclaw"
+        onClose={vi.fn()}
+        onComplete={vi.fn(async () => {})}
+      />
+    );
+
+    expect(buttonByText(node, "OpenClaw").getAttribute("aria-pressed")).toBe("true");
+    expect(buttonByText(node, "Claude Code").getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByText(node, "Codex").getAttribute("aria-pressed")).toBe("false");
+    expect(buttonByText(node, "presetDetail.deployDialog.deploy").textContent).toContain('"count":2');
+    expect(buttonByText(node, "presetDetail.deployDialog.undeploy").hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each(["missing_tool", "disabled_tool"])(
+    "falls back to an empty selection for unavailable initialToolKey %s",
+    async (initialToolKey) => {
+      const node = mount(
+        <PresetDeployDialog
+          open={true}
+          preset={preset}
+          skills={skills}
+          tools={tools}
+          initialToolKey={initialToolKey}
+          onClose={vi.fn()}
+          onComplete={vi.fn(async () => {})}
+        />
+      );
+
+      for (const name of ["Claude Code", "Codex", "OpenClaw"]) {
+        expect(buttonByText(node, name).getAttribute("aria-pressed")).toBe("false");
+      }
+      expect(buttonByText(node, "presetDetail.deployDialog.deploy").hasAttribute("disabled")).toBe(true);
+      expect(buttonByText(node, "presetDetail.deployDialog.undeploy").hasAttribute("disabled")).toBe(true);
+    }
+  );
 
   it("skips shared skills protected by another active preset during undeploy", async () => {
     const presetB: Preset = { ...preset, id: "p2", name: "Core" };
@@ -234,6 +325,7 @@ describe("PresetDeployDialog", () => {
         tools={tools}
         allManagedSkills={[...sharedSkills, p2Only]}
         allPresets={[preset, presetB]}
+        initialToolKey="claude_code"
         onClose={vi.fn()}
         onComplete={onComplete}
       />
