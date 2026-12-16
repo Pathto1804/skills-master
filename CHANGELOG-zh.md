@@ -7,6 +7,22 @@
 
 > `0.1.0` 之前的版本属于上游 [Skills Manager](https://github.com/xingkongliang/skills-manager) 项目（基于 [`v1.45.0`](https://github.com/xingkongliang/skills-manager/blob/v1.45.0/CHANGELOG-zh.md) 分叉）。
 
+## [0.1.1] - 2026-12-16
+
+### 发布概览
+- 补丁版本：新增三态网络代理（「沿用系统代理」/「手动代理」/「直连」）并将系统代理透传至 Git、HTTP 请求与端内更新器；更新检查改用免限流主源并提供准确错误反馈；Preset 部署弹层按入口精确预选。
+
+### 用户可见更新
+- **三态网络代理与系统代理支持** — 设置页提供「沿用系统代理」「手动代理」「直连」三种模式。系统代理模式每次请求实时探测，优先环境变量，其次读取 OS 系统代理（Windows 注册表、macOS `scutil`、Linux `gsettings`），统一作用于 skills.sh、GitHub、站点型技能下载、系统 Git 与端内更新器；仅配置 PAC 时不执行脚本并提示暂不支持。
+- **共享代理下的稳定更新检查** — 「检查更新」优先请求 `releases/latest/download/latest.json`（不受 GitHub 匿名 API 每小时 60 次限流约束），仅在失败时回退 Releases API，并明确区分 `403`/`429` 限流与 HTTP 状态错误，不再抛出失真的解析错误。
+- **准确的检查更新错误提示** — 「检查更新」失败时提示「检查更新失败。」并在 Toast 描述中附带底层错误原因，同时将原始错误输出到控制台，不再误报自动更新失败或打开下载页；「安装更新」失败仍保留原有的浏览器下载页回退。
+- **端内更新器使用系统代理** — 处于「沿用系统代理」模式时，Windows、macOS、Linux 的端内更新器都会收到解析出的 HTTP/HTTPS/SOCKS 代理，系统级代理环境下也能完成端内下载安装。
+- **Preset 部署弹层精确预选** — 从 Agent 胶囊打开 Preset 部署弹层时会预选该 Agent；从头部按钮打开时默认不选任何 Agent，保持显式部署。
+
+### 开发者与治理更新
+- 新增 `core::proxy` 三态代理模块与非敏感配置键 `settings.proxy_mode`，零 Schema 变更（`[Fork-012]`）。
+- 更新检查双源、更新器代理透传与 Preset 部署预选已同步记录至 `codewiki/`（`[Fork-012]`、`[Fork-013]`、`[Fork-014]`）；SQLite `LATEST_VERSION = 9`、元数据 `SCHEMA_VERSION = 1` 与 `MERGE_PROTOCOL_VERSION = 2` 保持不变。
+
 ## [0.1.0] - 2026-12-15
 
 ### 发布概览
