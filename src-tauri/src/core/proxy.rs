@@ -496,7 +496,9 @@ fn detect_os_proxy() -> SystemProxySnapshot {
         }
         Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
     };
-    let mode = run(&["get", "org.gnome.system.proxy", "mode"])?;
+    let Some(mode) = run(&["get", "org.gnome.system.proxy", "mode"]) else {
+        return SystemProxySnapshot::default();
+    };
     let mode_value = mode.trim().trim_matches('\'');
     if mode_value != "manual" {
         return parse_gsettings_proxy(&mode, "", "", "", "", "", "", "");
