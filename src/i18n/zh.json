@@ -773,6 +773,7 @@
     "version": "Skills Master {{version}}",
     "tagline": "跨平台。极简、高效、无感多 Preset 切换。",
     "checkUpdate": "检查更新",
+    "checkUpdateError": "检查更新失败。",
     "checking": "检查中…",
     "updateAvailable": "发现新版本 {{version}}！",
     "noUpdate": "当前已是最新版本。",

@@ -771,8 +771,12 @@ export function Settings() {
       } else {
         toast.success(t("settings.noUpdate"));
       }
-    } catch {
-      toast.error(t("settings.updateError"));
+    } catch (err) {
+      console.error("Update check failed:", err);
+      const detail = getErrorMessage(err, "");
+      toast.error(t("settings.checkUpdateError"), {
+        description: detail || undefined,
+      });
     } finally {
       setCheckingUpdate(false);
     }
