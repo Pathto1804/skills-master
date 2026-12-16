@@ -188,6 +188,197 @@ pub async fn get_proxy_status(
     .await?
 }
 
+const APP_UPDATE_LATEST_JSON_URL: &str =
+    "https://github.com/Pathto1804/skills-master/releases/latest/download/latest.json";
+const APP_UPDATE_API_RELEASE_URL: &str =
+    "https://api.github.com/repos/Pathto1804/skills-master/releases/latest";
+const APP_UPDATE_TAG_URL_PREFIX: &str =
+    "https://github.com/Pathto1804/skills-master/releases/tag/v";
+const APP_UPDATE_RELEASES_URL: &str = "https://github.com/Pathto1804/skills-master/releases";
+
+/// Why one update source failed, in a form both the fallback decision and the
+/// final user-facing message can use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UpdateFailure {
+    /// Network-layer failure: DNS, timeout, TLS, unreachable proxy.
+    Transport(String),
+    /// Non-2xx HTTP response; `rate_limited` carries the classified cause.
+    Status { code: u16, rate_limited: bool },
+    /// 2xx response whose payload has no usable version.
+    Malformed(String),
+}
+
+impl UpdateFailure {
+    fn message(&self) -> String {
+        match self {
+            Self::Transport(detail) => {
+                format!("Network error: {}", log_sanitize::sanitize(detail))
+            }
+            Self::Status {
+                rate_limited: true, ..
+            } => "GitHub API rate limit exceeded".to_string(),
+            Self::Status { code, .. } => format!("GitHub API returned HTTP {code}"),
+            Self::Malformed(detail) => detail.clone(),
+        }
+    }
+}
+
+/// Trim, drop at most one leading `v`/`V`, and reject an empty result.
+fn strip_version_prefix(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let body = match trimmed.chars().next() {
+        Some('v') | Some('V') => trimmed[1..].trim(),
+        _ => trimmed,
+    };
+    if body.is_empty() {
+        None
+    } else {
+        Some(body.to_string())
+    }
+}
+
+/// Parse the `version` field of the release `latest.json` payload.
+fn parse_latest_json(body: &str) -> Result<String, UpdateFailure> {
+    let parsed: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| UpdateFailure::Malformed("latest.json is not valid JSON".to_string()))?;
+    parsed
+        .get("version")
+        .and_then(|value| value.as_str())
+        .and_then(strip_version_prefix)
+        .ok_or_else(|| UpdateFailure::Malformed("latest.json has no version".to_string()))
+}
+
+/// Whether a failed GitHub API response is the anonymous rate-limit exhaustion
+/// rather than a plain HTTP error.
+fn is_rate_limited(status: u16, remaining: Option<&str>, body: &str) -> bool {
+    if status != 403 && status != 429 {
+        return false;
+    }
+    remaining.map(str::trim) == Some("0") || body.to_ascii_lowercase().contains("rate limit")
+}
+
+/// Classify a GitHub Releases API response into `(version, release_url)`.
+fn parse_release_response(
+    status: u16,
+    remaining: Option<&str>,
+    body: &str,
+) -> Result<(String, String), UpdateFailure> {
+    if !(200..300).contains(&status) {
+        return Err(UpdateFailure::Status {
+            code: status,
+            rate_limited: is_rate_limited(status, remaining, body),
+        });
+    }
+    let parsed: serde_json::Value = serde_json::from_str(body).map_err(|_| {
+        UpdateFailure::Malformed("GitHub API response is not valid JSON".to_string())
+    })?;
+    let latest_version = parsed
+        .get("tag_name")
+        .and_then(|value| value.as_str())
+        .and_then(strip_version_prefix)
+        .ok_or_else(|| UpdateFailure::Malformed("GitHub release has no tag_name".to_string()))?;
+    let release_url = parsed
+        .get("html_url")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or(APP_UPDATE_RELEASES_URL)
+        .to_string();
+    Ok((latest_version, release_url))
+}
+
+/// Pick the failure worth surfacing once both sources failed: a primary
+/// transport failure means the network/proxy is the real problem, so a
+/// rate-limited fallback must not mask it.
+fn merge_failures(primary: &UpdateFailure, fallback: &UpdateFailure) -> String {
+    match primary {
+        UpdateFailure::Transport(_) => primary.message(),
+        _ => fallback.message(),
+    }
+}
+
+fn app_update_info(
+    latest_version: String,
+    release_url: String,
+    current_version: &str,
+) -> AppUpdateInfo {
+    AppUpdateInfo {
+        has_update: version_gt(&latest_version, current_version),
+        current_version: current_version.to_string(),
+        latest_version,
+        release_url,
+    }
+}
+
+/// Resolve the two sources into one `(version, release_url)` pair. The
+/// fallback is only reached when the primary failed, and both failures are
+/// merged into a single readable message (see [`merge_failures`]).
+fn fetch_update_source(
+    primary: impl FnOnce() -> Result<(String, String), UpdateFailure>,
+    fallback: impl FnOnce() -> Result<(String, String), UpdateFailure>,
+) -> Result<(String, String), String> {
+    let primary = match primary() {
+        Ok(resolved) => return Ok(resolved),
+        Err(primary) => {
+            log::warn!(
+                "app update check: latest.json failed: {}",
+                primary.message()
+            );
+            primary
+        }
+    };
+    match fallback() {
+        Ok(resolved) => Ok(resolved),
+        Err(fallback) => Err(merge_failures(&primary, &fallback)),
+    }
+}
+
+/// Primary source: the release asset the Tauri updater endpoint also uses, so
+/// it never touches the rate-limited `api.github.com`.
+fn fetch_latest_json_release(
+    client: &reqwest::blocking::Client,
+) -> Result<(String, String), UpdateFailure> {
+    let resp = client
+        .get(APP_UPDATE_LATEST_JSON_URL)
+        .send()
+        .map_err(|e| UpdateFailure::Transport(e.to_string()))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(UpdateFailure::Status {
+            code: status,
+            rate_limited: false,
+        });
+    }
+    let body = resp
+        .text()
+        .map_err(|e| UpdateFailure::Transport(e.to_string()))?;
+    let latest_version = parse_latest_json(&body)?;
+    let release_url = format!("{APP_UPDATE_TAG_URL_PREFIX}{latest_version}");
+    Ok((latest_version, release_url))
+}
+
+/// Fallback source: the Releases REST API, classified before parsing.
+fn fetch_api_latest_release(
+    client: &reqwest::blocking::Client,
+) -> Result<(String, String), UpdateFailure> {
+    let resp = client
+        .get(APP_UPDATE_API_RELEASE_URL)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .map_err(|e| UpdateFailure::Transport(e.to_string()))?;
+    let status = resp.status().as_u16();
+    let remaining = resp
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let body = resp
+        .text()
+        .map_err(|e| UpdateFailure::Transport(e.to_string()))?;
+    parse_release_response(status, remaining.as_deref(), &body)
+}
+
 #[tauri::command]
 pub async fn check_app_update(
     app: tauri::AppHandle,
@@ -198,30 +389,17 @@ pub async fn check_app_update(
     tauri::async_runtime::spawn_blocking(move || {
         let client = skillssh_api::build_http_client(&proxy_config, 15);
 
-        let resp: serde_json::Value = client
-            .get("https://api.github.com/repos/Pathto1804/skills-master/releases/latest")
-            .send()
-            .map_err(|e| AppError::network(format!("Network error: {e}")))?
-            .json()
-            .map_err(|e| AppError::network(format!("Failed to parse response: {e}")))?;
+        let (latest_version, release_url) = fetch_update_source(
+            || fetch_latest_json_release(&client),
+            || fetch_api_latest_release(&client),
+        )
+        .map_err(AppError::network)?;
 
-        let tag = resp["tag_name"]
-            .as_str()
-            .ok_or_else(|| AppError::network("No tag_name in response"))?;
-        let latest_version = tag.strip_prefix('v').unwrap_or(tag).to_string();
-        let release_url = resp["html_url"]
-            .as_str()
-            .unwrap_or("https://github.com/Pathto1804/skills-master/releases")
-            .to_string();
-
-        let has_update = version_gt(&latest_version, &current_version);
-
-        Ok(AppUpdateInfo {
-            has_update,
-            current_version,
+        Ok(app_update_info(
             latest_version,
             release_url,
-        })
+            &current_version,
+        ))
     })
     .await?
 }
@@ -699,6 +877,205 @@ mod tests {
         let out = collapse_consecutive_repeats(log);
         assert_eq!(out.lines().count(), 3);
         assert!(!out.contains("repeated"));
+    }
+
+    #[test]
+    fn latest_json_parses_plain_and_prefixed_versions() {
+        assert_eq!(
+            parse_latest_json(r#"{"version":"0.1.0"}"#),
+            Ok("0.1.0".into())
+        );
+        assert_eq!(
+            parse_latest_json(r#"{"version":" v0.2.0 "}"#),
+            Ok("0.2.0".into())
+        );
+        assert_eq!(
+            parse_latest_json(r#"{"version":"V0.3.0"}"#),
+            Ok("0.3.0".into())
+        );
+    }
+
+    #[test]
+    fn latest_json_builds_has_update_and_tag_url() {
+        let version = parse_latest_json(r#"{"version":"v0.2.0"}"#).unwrap();
+        let release_url = format!("{APP_UPDATE_TAG_URL_PREFIX}{version}");
+        let info = app_update_info(version, release_url, "0.1.0");
+        assert!(info.has_update);
+        assert_eq!(info.latest_version, "0.2.0");
+        assert_eq!(info.current_version, "0.1.0");
+        assert_eq!(
+            info.release_url,
+            "https://github.com/Pathto1804/skills-master/releases/tag/v0.2.0"
+        );
+
+        let version = parse_latest_json(r#"{"version":"0.1.0"}"#).unwrap();
+        let info = app_update_info(version, String::new(), "0.1.0");
+        assert!(!info.has_update);
+    }
+
+    #[test]
+    fn latest_json_rejects_missing_blank_and_non_string_version() {
+        for body in [
+            "{}",
+            r#"{"version":""}"#,
+            r#"{"version":"   "}"#,
+            r#"{"version":"v"}"#,
+            r#"{"version":123}"#,
+            r#"{"version":null}"#,
+            r#"{"version":{"version":"0.1.0"}}"#,
+            "not json",
+        ] {
+            assert!(
+                matches!(parse_latest_json(body), Err(UpdateFailure::Malformed(_))),
+                "expected a malformed failure for {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_response_parses_tag_and_html_url() {
+        let parsed = parse_release_response(
+            200,
+            Some("59"),
+            r#"{"tag_name":"v0.4.0","html_url":"https://github.com/Pathto1804/skills-master/releases/tag/v0.4.0"}"#,
+        );
+        assert_eq!(
+            parsed,
+            Ok((
+                "0.4.0".to_string(),
+                "https://github.com/Pathto1804/skills-master/releases/tag/v0.4.0".to_string()
+            ))
+        );
+
+        let without_url = parse_release_response(200, None, r#"{"tag_name":"0.5.0"}"#);
+        assert_eq!(
+            without_url,
+            Ok((
+                "0.5.0".to_string(),
+                "https://github.com/Pathto1804/skills-master/releases".to_string()
+            ))
+        );
+
+        assert!(matches!(
+            parse_release_response(200, None, r#"{"html_url":"https://example.com"}"#),
+            Err(UpdateFailure::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn release_response_flags_rate_limit_from_header_and_body() {
+        // Exhausted `x-ratelimit-remaining` with an opaque body.
+        let header = parse_release_response(403, Some("0"), "").unwrap_err();
+        assert_eq!(header.message(), "GitHub API rate limit exceeded");
+        // Body text, mixed case, on the other rate-limit status.
+        let body = parse_release_response(
+            429,
+            Some("1"),
+            r#"{"message":"API RATE LIMIT exceeded for this IP"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(body.message(), "GitHub API rate limit exceeded");
+        // A 403 that is not about rate limits stays a plain status error.
+        let other =
+            parse_release_response(403, Some("42"), r#"{"message":"Forbidden"}"#).unwrap_err();
+        assert_eq!(other.message(), "GitHub API returned HTTP 403");
+    }
+
+    #[test]
+    fn release_response_reports_explicit_status_errors() {
+        let gateway = parse_release_response(502, Some("0"), "").unwrap_err();
+        assert_eq!(gateway.message(), "GitHub API returned HTTP 502");
+        let missing = parse_release_response(404, None, r#"{"message":"Not Found"}"#).unwrap_err();
+        assert_eq!(missing.message(), "GitHub API returned HTTP 404");
+    }
+
+    #[test]
+    fn update_source_returns_primary_without_consulting_fallback() {
+        let resolved = fetch_update_source(
+            || Ok(("0.2.0".to_string(), "primary-url".to_string())),
+            || panic!("fallback must not run when the primary source succeeded"),
+        );
+        assert_eq!(
+            resolved,
+            Ok(("0.2.0".to_string(), "primary-url".to_string()))
+        );
+    }
+
+    #[test]
+    fn update_source_reports_fallback_when_primary_is_missing() {
+        // Primary 404 + fallback OK: the fallback result is returned and the
+        // merge policy (which would report the fallback) never runs.
+        let resolved = fetch_update_source(
+            || {
+                Err(UpdateFailure::Status {
+                    code: 404,
+                    rate_limited: false,
+                })
+            },
+            || Ok(("0.6.0".to_string(), "fallback-url".to_string())),
+        );
+        assert_eq!(
+            resolved,
+            Ok(("0.6.0".to_string(), "fallback-url".to_string()))
+        );
+    }
+
+    #[test]
+    fn update_source_keeps_primary_transport_error_over_rate_limit() {
+        let merged = fetch_update_source(
+            || {
+                Err(UpdateFailure::Transport(
+                    // Transport text is sanitized before it reaches the UI.
+                    "error sending request for url (https://proxy.invalid) for bob@example.com"
+                        .to_string(),
+                ))
+            },
+            || {
+                Err(UpdateFailure::Status {
+                    code: 403,
+                    rate_limited: true,
+                })
+            },
+        )
+        .unwrap_err();
+        assert!(merged.starts_with("Network error:"), "got: {merged}");
+        assert!(!merged.contains("rate limit"), "got: {merged}");
+        assert!(merged.contains("<email>"), "got: {merged}");
+        assert!(!merged.contains("bob@example.com"), "got: {merged}");
+    }
+
+    #[test]
+    fn update_source_reports_fallback_error_when_primary_is_an_http_error() {
+        let merged = fetch_update_source(
+            || {
+                Err(UpdateFailure::Status {
+                    code: 404,
+                    rate_limited: false,
+                })
+            },
+            || {
+                Err(UpdateFailure::Status {
+                    code: 502,
+                    rate_limited: false,
+                })
+            },
+        );
+        assert_eq!(merged, Err("GitHub API returned HTTP 502".to_string()));
+
+        let malformed = fetch_update_source(
+            || {
+                Err(UpdateFailure::Malformed(
+                    "latest.json has no version".into(),
+                ))
+            },
+            || {
+                Err(UpdateFailure::Status {
+                    code: 403,
+                    rate_limited: true,
+                })
+            },
+        );
+        assert_eq!(malformed, Err("GitHub API rate limit exceeded".to_string()));
     }
 }
 

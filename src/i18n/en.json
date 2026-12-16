@@ -773,6 +773,7 @@
     "version": "Skills Master {{version}}",
     "tagline": "Cross-platform. Minimal, efficient, seamless multi-preset switching.",
     "checkUpdate": "Check for Updates",
+    "checkUpdateError": "Failed to check for updates.",
     "checking": "Checking…",
     "updateAvailable": "New version {{version}} available!",
     "noUpdate": "You're on the latest version.",

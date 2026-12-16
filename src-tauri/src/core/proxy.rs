@@ -529,25 +529,34 @@ fn should_inject_http_proxy_explicitly(snapshot: &SystemProxySnapshot) -> bool {
         || (snapshot.http.is_none() && snapshot.https.is_none() && snapshot.socks.is_some())
 }
 
+/// Proxy handed to `tauri-plugin-updater`. Its embedded `reqwest` is built
+/// without the `system-proxy` feature, so in system mode the resolved fixed
+/// proxy must always be passed through explicitly — the plugin cannot read
+/// environment variables or OS settings on any platform itself.
 fn updater_proxy_for_system(snapshot: &SystemProxySnapshot) -> Option<String> {
-    if should_inject_http_proxy_explicitly(snapshot) {
-        snapshot
-            .https
-            .clone()
-            .or_else(|| snapshot.http.clone())
-            .or_else(|| snapshot.socks.clone())
-    } else {
-        None
+    snapshot
+        .https
+        .clone()
+        .or_else(|| snapshot.http.clone())
+        .or_else(|| snapshot.socks.clone())
+}
+
+/// Pure resolution of the `updater_proxy` reported in the proxy status, for
+/// callers that already hold a proxy snapshot (and for tests).
+pub fn updater_proxy_for_mode(
+    config: &ProxyConfig,
+    snapshot: &SystemProxySnapshot,
+) -> Option<String> {
+    match config.mode {
+        ProxyMode::Manual => config.manual_url().map(str::to_string),
+        ProxyMode::System => updater_proxy_for_system(snapshot),
+        ProxyMode::Direct => None,
     }
 }
 
 pub fn build_proxy_status(config: &ProxyConfig) -> ProxyStatus {
     let snapshot = resolve_system_proxy();
-    let updater_proxy = match config.mode {
-        ProxyMode::Manual => config.manual_url().map(str::to_string),
-        ProxyMode::System => updater_proxy_for_system(&snapshot),
-        ProxyMode::Direct => None,
-    };
+    let updater_proxy = updater_proxy_for_mode(config, &snapshot);
     ProxyStatus {
         mode: config.mode,
         manual_url: config.url.clone().unwrap_or_default(),
@@ -948,5 +957,111 @@ mod tests {
         let status = build_proxy_status(&direct);
         assert_eq!(status.mode, ProxyMode::Direct);
         assert!(status.updater_proxy.is_none());
+    }
+
+    fn snapshot(
+        http: Option<&str>,
+        https: Option<&str>,
+        socks: Option<&str>,
+        source: ProxySource,
+    ) -> SystemProxySnapshot {
+        SystemProxySnapshot {
+            http: http.map(str::to_string),
+            https: https.map(str::to_string),
+            socks: socks.map(str::to_string),
+            source,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn system_updater_proxy_prefers_https_then_http_then_socks_from_os() {
+        let config = ProxyConfig::system();
+
+        let both = snapshot(
+            Some("http://127.0.0.1:7890"),
+            Some("https://127.0.0.1:7891"),
+            Some("socks5://127.0.0.1:7892"),
+            ProxySource::Os,
+        );
+        assert_eq!(
+            updater_proxy_for_mode(&config, &both).as_deref(),
+            Some("https://127.0.0.1:7891")
+        );
+
+        let http_only = snapshot(Some("http://127.0.0.1:7890"), None, None, ProxySource::Os);
+        assert_eq!(
+            updater_proxy_for_mode(&config, &http_only).as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+
+        let socks_only = snapshot(None, None, Some("socks5://127.0.0.1:1080"), ProxySource::Os);
+        assert_eq!(
+            updater_proxy_for_mode(&config, &socks_only).as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+    }
+
+    #[test]
+    fn system_updater_proxy_prefers_https_then_http_then_socks_from_env() {
+        let config = ProxyConfig::system();
+
+        let both = snapshot(
+            Some("http://127.0.0.1:1111"),
+            Some("http://127.0.0.1:2222"),
+            None,
+            ProxySource::Env,
+        );
+        assert_eq!(
+            updater_proxy_for_mode(&config, &both).as_deref(),
+            Some("http://127.0.0.1:2222")
+        );
+
+        let http_only = snapshot(Some("http://127.0.0.1:1111"), None, None, ProxySource::Env);
+        assert_eq!(
+            updater_proxy_for_mode(&config, &http_only).as_deref(),
+            Some("http://127.0.0.1:1111")
+        );
+
+        let socks_only = snapshot(
+            None,
+            None,
+            Some("socks5://127.0.0.1:1080"),
+            ProxySource::Env,
+        );
+        assert_eq!(
+            updater_proxy_for_mode(&config, &socks_only).as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+    }
+
+    #[test]
+    fn system_updater_proxy_is_none_without_a_fixed_proxy() {
+        let config = ProxyConfig::system();
+        assert_eq!(
+            updater_proxy_for_mode(&config, &SystemProxySnapshot::default()),
+            None
+        );
+
+        let pac_only = SystemProxySnapshot {
+            pac_url: Some("http://127.0.0.1:7890/proxy.pac".into()),
+            ..Default::default()
+        };
+        assert_eq!(updater_proxy_for_mode(&config, &pac_only), None);
+    }
+
+    #[test]
+    fn manual_and_direct_updater_proxy_ignore_the_snapshot() {
+        let hit = snapshot(
+            Some("http://127.0.0.1:7890"),
+            Some("https://127.0.0.1:7891"),
+            None,
+            ProxySource::Os,
+        );
+        assert_eq!(
+            updater_proxy_for_mode(&ProxyConfig::manual("http://127.0.0.1:8888"), &hit).as_deref(),
+            Some("http://127.0.0.1:8888")
+        );
+        assert_eq!(updater_proxy_for_mode(&ProxyConfig::direct(), &hit), None);
     }
 }
