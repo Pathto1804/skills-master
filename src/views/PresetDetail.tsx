@@ -83,6 +83,7 @@ export function PresetDetail() {
   const [presetSkillOrder, setPresetSkillOrder] = useState<string[]>([]);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [deployDialogOpen, setDeployDialogOpen] = useState(false);
+  const [deployInitialToolKey, setDeployInitialToolKey] = useState<string | null>(null);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [removingSkillId, setRemovingSkillId] = useState<string | null>(null);
@@ -194,6 +195,16 @@ export function PresetDetail() {
     () => tools.filter((tool) => tool.installed && tool.enabled),
     [tools]
   );
+
+  const openDeployDialog = useCallback((toolKey: string | null) => {
+    setDeployInitialToolKey(toolKey);
+    setDeployDialogOpen(true);
+  }, []);
+
+  const closeDeployDialog = useCallback(() => {
+    setDeployDialogOpen(false);
+    setDeployInitialToolKey(null);
+  }, []);
 
   const coverageItems = useMemo(() => {
     const total = memberSkills.length;
@@ -370,7 +381,7 @@ export function PresetDetail() {
           </button>
           <button
             type="button"
-            onClick={() => setDeployDialogOpen(true)}
+            onClick={() => openDeployDialog(null)}
             disabled={memberSkills.length === 0}
             className="app-toolbar-button app-toolbar-button-secondary disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -400,7 +411,7 @@ export function PresetDetail() {
               <button
                 key={tool.key}
                 type="button"
-                onClick={() => setDeployDialogOpen(true)}
+                onClick={() => openDeployDialog(tool.key)}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-medium transition-colors",
                   full
@@ -772,7 +783,8 @@ export function PresetDetail() {
         preset={preset}
         skills={memberSkills}
         tools={tools}
-        onClose={() => setDeployDialogOpen(false)}
+        initialToolKey={deployInitialToolKey}
+        onClose={closeDeployDialog}
         onComplete={async () => {
           await Promise.all([refreshManagedSkills(), refreshTools()]);
         }}

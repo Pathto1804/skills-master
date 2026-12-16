@@ -17,13 +17,19 @@ interface Props {
   tools: ToolInfo[];
   allManagedSkills?: ManagedSkill[];
   allPresets?: Preset[];
+  initialToolKey?: string | null;
   onClose: () => void;
   onComplete: () => Promise<void>;
 }
 
 export function PresetDeployDialog(props: Props) {
   if (!props.open) return null;
-  return <PresetDeployDialogBody key={props.preset.id} {...props} />;
+  return (
+    <PresetDeployDialogBody
+      key={`${props.preset.id}:${props.initialToolKey ?? ""}`}
+      {...props}
+    />
+  );
 }
 
 function PresetDeployDialogBody({
@@ -32,6 +38,7 @@ function PresetDeployDialogBody({
   tools,
   allManagedSkills: allManagedSkillsProp,
   allPresets: allPresetsProp,
+  initialToolKey,
   onClose,
   onComplete,
 }: Props) {
@@ -55,10 +62,13 @@ function PresetDeployDialogBody({
     [enabledTools]
   );
 
-  // Default to pre-selecting all enabled Coding Agents (Lobster agents stay opt-in).
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(codingTools.map((tool) => tool.key))
-  );
+  // Opt-in: pre-select only the enabled Agent that opened the dialog, otherwise none.
+  const [selected, setSelected] = useState<Set<string>>(() => {
+    if (initialToolKey && enabledTools.some((tool) => tool.key === initialToolKey)) {
+      return new Set([initialToolKey]);
+    }
+    return new Set();
+  });
   const [busyMode, setBusyMode] = useState<"deploy" | "undeploy" | null>(null);
   const busy = busyMode !== null;
 

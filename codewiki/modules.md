@@ -9,7 +9,7 @@
 | `src/context/ThemeContext.tsx` | 主题（light / dark / system）管理 |
 | `src/views/Dashboard.tsx` | 仪表盘概览、覆盖率统计、项目同步异常聚合、Agent 自助管理（`manage-skills`）入口与空库旧版迁移引导横幅（`LegacyMigrationBanner`） |
 | `src/views/MySkills.tsx` | 中央仓库技能列表（完全脱离 Preset 上下文）、部署状态分段筛选（`all \| deployed \| undeployed`）、Channel/Source/Preset（含未归入）/Tag 四维筛选、显式排序（`name \| updated \| deployed`）、真实部署指示灯与所属 Preset 徽章、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量管理 Preset（`BatchPresetDialog`）与双向批量 Agent 部署/卸载（`BatchSyncAgentDialog`）、更新检查 |
-| `src/views/PresetDetail.tsx` | Preset 专属视图（`/presets/:presetId`）：成员列表展示、搜索、Grid/List 切换、基于 `preset_skill_order` 的拖拽排序（`SortableSkillItem`）、一键移出成员、全局 Agents 覆盖度概览与显式部署弹层入口（`PresetDeployDialog`） |
+| `src/views/PresetDetail.tsx` | Preset 专属视图（`/presets/:presetId`）：成员列表展示、搜索、Grid/List 切换、基于 `preset_skill_order` 的拖拽排序（`SortableSkillItem`）、一键移出成员、全局 Agents 覆盖度概览与显式部署弹层入口（`PresetDeployDialog`）；点击单个 Agent 覆盖胶囊仅预选该 Agent，点击头部「部署…」默认空选 Opt-in，关闭时清空预选状态 |
 | `src/views/WorkspaceView.tsx`, `workspaceConfigs.ts` | 通用 Agent 工作区视图，通过 `CODING_WORKSPACE_CONFIG` / `LOBSTER_WORKSPACE_CONFIG` 驱动两类 Agent 页面；总览卡片消费 `AppContext.agentDiskCounts`（与侧边栏同源）；点击已纳管技能复用统一 `SkillDetailPanel`（含本地差异横幅与 Diff），点击未纳管技能打开轻量 `DetailSheet` 并支持一键导入中央库 |
 | `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程；Git 预览与本地文件夹批量导入统一通过 `BatchImportDialog` 承接显式可选归组与部署 |
 | `src/views/ProjectDetail.tsx` | 项目级工作区与 Linked Workspace 管理（双向对比、导入/导出、启用/禁用）；`PresetBar` 与 `AddSkillsSheet` 共享 `lastUsedExportAgents` 并前置展示可点击目标 Agent 胶囊 |
@@ -17,7 +17,7 @@
 | `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/SQLite 统一排序/自定义工具、网络代理三态模式（沿用系统代理 / 手动代理 / 直连，含实时探测状态、来源徽标、刷新与 PAC 提示）、按技能对象合并开关、自动更新与日志导出 |
 | `src/components/Sidebar.tsx` | 侧边栏路由导航、互斥 Preset 高亮、基于 SQLite `tool_order` 的 Agent 拖拽排序与共享 `agentDiskCounts` 徽章计数 |
 | `src/components/SkillDetailPanel.tsx`, `src/hooks/useSkillDetailActions.tsx`, `src/lib/localSkillStatus.ts` | 统一技能详情四段式侧栏（全局 Agents 真实部署开关、Presets 纯编组多选含快捷新建、项目工作区、来源与路径）及工作区本地差异叠加；共享更新/重链/标签/删除操作 hook 与本地同步状态徽章映射 |
-| `src/components/BatchImportDialog.tsx`, `BatchPresetDialog.tsx`, `BatchSyncAgentDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `PresetBar.tsx`, `src/lib/presetOverlap.ts`, `AddSkillsSheet.tsx`, `AddSkillsToPresetSheet.tsx`, `PresetDeployDialog.tsx`, `SortableSkillItem.tsx` | 统一成组导入预览/策展弹窗、三态批量 Preset 归属管理、双模式（部署/卸载）批量 Agent 弹窗、组头操作栏、重叠 Preset 卸载保护纯函数与 Toast 汇总、按来源分组勾选抽屉与显式部署/卸载弹层 |
+| `src/components/BatchImportDialog.tsx`, `BatchPresetDialog.tsx`, `BatchSyncAgentDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `PresetBar.tsx`, `src/lib/presetOverlap.ts`, `AddSkillsSheet.tsx`, `AddSkillsToPresetSheet.tsx`, `PresetDeployDialog.tsx`, `SortableSkillItem.tsx` | 统一成组导入预览/策展弹窗、三态批量 Preset 归属管理、双模式（部署/卸载）批量 Agent 弹窗、组头操作栏、重叠 Preset 卸载保护纯函数与 Toast 汇总、按来源分组勾选抽屉与显式部署/卸载弹层；`PresetDeployDialog` 支持 `initialToolKey` 按入口只预选对应已启用 Agent（未传入/无效键为空选 Opt-in），内部挂载键绑定 `preset.id` + `initialToolKey` |
 | `src/lib/tauri.ts`, `src/lib/proxyConfig.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义；代理三态切换计划、URL 校验与状态展示纯函数 |
 | `src/i18n/index.ts`, `*.json` | 多语言初始化与语言回退（`en.json` 为基准，`zh.json` 必须全键对齐） |
 

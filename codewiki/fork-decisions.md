@@ -185,3 +185,15 @@
 - **依赖变更（用户预授权）**：`[target.'cfg(windows)'.dependencies]` 新增 `windows-registry = "0.6"`（复用 `Cargo.lock` 已锁定版本，零新增外部包）；`reqwest` 增加 `"socks"` feature。
 - **边界与放弃项**：不执行 `AutoConfigURL` PAC 脚本；`@tauri-apps/plugin-updater` 2.10.0 前端无 `noProxy` 字段，`direct` 模式不强制插件离线直连（保持省略 `proxy`）；不接管 WebView 内嵌头像等系统原生网络请求；不新增连通性测试按钮；不调整任何数据库 Schema 或同步元数据格式。
 - **影响文件**：`src-tauri/Cargo.toml`、`src-tauri/src/{core/{proxy.rs,mod.rs,skill_store.rs,git_backup.rs,git_fetcher.rs,skillssh_api.rs,well_known.rs,github_api.rs,skill_auto_updater.rs},commands/{settings.rs,skills.rs,git_backup.rs,browse.rs},bin/skills-master-cli.rs,lib.rs}`、`src/{lib/{tauri.ts,proxyConfig.ts,proxyConfig.test.ts},views/Settings.tsx,i18n/{en,zh,zh-TW,es,ko}.json}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-013] 2026-12-16 — Preset 部署弹窗按入口精确预选并收口为默认空选 Opt-in
+
+- **状态**：`accepted`（于 `fix/preset-deploy-initial-selection` 分支落地，依据 [codewiki/specs/preset-deploy-dialog-initial-selection.md](./specs/preset-deploy-dialog-initial-selection.md)）
+- **背景**：Preset 专属页点击「Agent 覆盖」中的任意 Agent 胶囊时，`PresetDeployDialog` 忽略点击目标并默认全选全部已启用 Coding Agents（且不选任何 Lobster Agent），导致多 Agent 场景下用户需繁琐反选、误触批量写盘/卸载风险高，且与中央技能库 `BatchSyncAgentDialog` / `BatchImportDialog` 的显式 Opt-in 原则不一致。
+- **决策**（方案 A，保留 `PresetDeployDialog` 显式双按钮模型）：
+  1. **按入口精确预选**：`PresetDetail` 记录本次打开弹窗的 `deployInitialToolKey`，点击 Agent 覆盖胶囊时传入对应 `tool.key`，点击头部「部署…」时显式置为 `null`，关闭弹窗时重置为 `null` 以隔离跨次打开状态。
+  2. **默认空选 Opt-in**：`PresetDeployDialog` 接收可选 `initialToolKey?: string | null`，内部挂载键包含 `preset.id` 与 `initialToolKey ?? ""`；仅当 `initialToolKey` 命中当前已安装且启用的 `enabledTools` 时初始选中该单个 Agent（Coding / Lobster 一视同仁），否则初始选中集合为空，底部部署/卸载按钮保持禁用直到用户显式勾选。
+  3. **保持不变**：显式部署/卸载执行、重叠 Preset 卸载保护、全部受保护 Toast、加载锁与 Escape 关闭等既有行为零改动；不改动 Rust 后端、SQLite Schema、`.skills-manager/` 元数据、i18n 键或 `BatchSyncAgentDialog` / `BatchImportDialog` / `PresetBar` / `ProjectDetail`。
+- **影响文件**：`src/components/{PresetDeployDialog.tsx,PresetDeployDialog.test.tsx}`、`src/views/{PresetDetail.tsx,PresetDetail.test.tsx}`、`codewiki/{modules.md,fork-decisions.md}`、`codewiki/specs/preset-deploy-dialog-initial-selection.md`。
