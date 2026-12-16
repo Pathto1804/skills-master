@@ -211,3 +211,19 @@
   4. **SOCKS-only 端内安装边界**：插件内置 `reqwest v0.13.2` 同样未启用 `socks`，系统仅配置纯 SOCKS 代理时端内下载安装仍可能失败，继续由前端既有失败回退打开浏览器下载页兜底；不新增 Cargo 依赖、不覆写上游 crate feature、不修改 `tauri.conf.json` 的 `endpoints` / `pubkey`。
 - **零 Schema / 零协议破坏**：SQLite `LATEST_VERSION = 9`、`.skills-manager/` 元数据、`sync_metadata` `SCHEMA_VERSION = 1` 与 `MERGE_PROTOCOL_VERSION = 2` 均不变；不引入 GitHub OAuth/PAT 认证头或用户 Token 配置，不改应用版本号与 `CHANGELOG`。
 - **影响文件**：`src-tauri/src/{commands/settings.rs,core/proxy.rs}`、`src/views/Settings.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{data-and-sync-flows,fork-decisions}.md`、`codewiki/specs/app-update-check-and-updater-proxy.md`。
+
+---
+
+## [Fork-015] 2026-12-16 — Windows NSIS 安装程序支持单用户/全用户切换、提权与中英文向导
+
+- **状态**：`accepted`（于 `feat/nsis-install-mode-both` 分支落地，依据 [codewiki/specs/windows-nsis-install-mode-both.md](./specs/windows-nsis-install-mode-both.md)）
+- **背景**：此前 `src-tauri/tauri.conf.json` 未显式配置 `bundle.windows.nsis`，导致 Windows `*-setup.exe`（NSIS）沿用默认 `currentUser` 模式与纯英文向导：安装作用域锁定在当前用户目录（`%LOCALAPPDATA%\skills-master`、`HKCU`），无法在 `setup.exe` 向导中选择「为此电脑所有用户安装」并提权安装至 `C:\Program Files\skills-master`（`HKLM`），同时中文 Windows 用户也缺少简体中文安装向导体验。
+- **决策**：
+  1. **启用 NSIS 双模式安装与自动提权**：在 `src-tauri/tauri.conf.json` 的 `bundle.windows.nsis` 中设置 `"installMode": "both"`，使单份 `*-setup.exe` 在安装向导中提供「仅为当前用户安装」（默认 `%LOCALAPPDATA%\skills-master`、`HKCU`）与「为此电脑所有用户安装」（默认 `C:\Program Files\skills-master`、`HKLM`）二选一，并保留自定义安装目录/盘符能力；零自定义 `.nsi` 模板，零 Rust/前端运行时改动。
+  2. **内置中英文向导且无多余语言弹窗**：设置 `"languages": ["English", "SimpChinese"]`，复用 Tauri Bundler 内置语言包，保持 `displayLanguageSelector` 默认关闭（`false`）；简体中文 Windows 自动显示简体中文向导，英文及其他系统语言自动兜底英文。
+  3. **保持多格式隔离、更新器模式与运行时边界**：保持 `bundle.targets: "all"`（NSIS `*-setup.exe` 与 WiX `*.msi` 并行构建）与 `createUpdaterArtifacts: true` 不变，线上 `latest.json` 继续通过 `windows-x86_64-nsis` 与 `windows-x86_64-msi` 隔离更新来源；保持 Tauri Updater 在 Windows 下的默认 `passive` 执行模式（绝不改为 `quiet`）；所有运行时可写数据（SQLite、配置、中央技能库、CLI 桥接副本）仍位于用户目录，安装目录保持只读访问，普通用户权限运行 `Program Files` 下的应用零权限冲突。不改动版本号、CHANGELOG、SQLite Schema 或 `.skills-manager/` 元数据。
+- **UAC 权衡与旧版切换提醒**：
+  - **UAC 行为权衡**：NSIS `installMode: "both"` 在安装包启动时统一请求管理员权限，因此即使安装时选择「仅为当前用户」，首次安装与后续端内自动更新（`passive` 模式）均会触发一次 UAC 确认；若用户取消 UAC 或缺少管理员权限，端内更新将沿用既有失败提示并回退打开 Release 下载页。
+  - **旧版 `HKCU` → `HKLM` 切换提醒**：已通过 `v0.1.0`/`v0.1.1`（`currentUser` / `HKCU`）安装的用户，若希望改为「所有用户（`HKLM`）」安装，应先卸载旧版再运行新版 `*-setup.exe`，避免 Windows 应用列表与开始菜单中出现两份并存条目；若继续选择「仅为当前用户」或通过端内自动更新，则会直接覆盖原 `HKCU` 安装。
+- **回滚方式**：如需恢复零 UAC 无感自动更新，仅需移除 `src-tauri/tauri.conf.json` 中的 `bundle.windows.nsis.installMode`（回归默认 `currentUser`），零数据迁移、零破坏性影响。
+- **影响文件**：`src-tauri/tauri.conf.json`、`codewiki/fork-decisions.md`、`codewiki/specs/windows-nsis-install-mode-both.md`。
