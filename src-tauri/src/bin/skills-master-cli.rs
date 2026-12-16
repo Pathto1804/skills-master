@@ -1092,7 +1092,7 @@ fn run_skills(args: SkillsArgs, store: &SkillStore, json: bool) -> anyhow::Resul
                 &git_url,
                 subpath.as_deref(),
                 branch.as_deref(),
-                store.proxy_url().as_deref(),
+                &store.proxy_config(),
                 force,
                 dry_run,
             )
@@ -1906,15 +1906,15 @@ fn install_git_action(
     active_scenario: Option<&str>,
 ) -> anyhow::Result<(String, String, String, String)> {
     git_fetcher::validate_git_url(repo_url)?;
-    let proxy_url = store.proxy_url();
-    let parsed = git_fetcher::parse_git_source_resolved(repo_url, proxy_url.as_deref());
+    let proxy_config = store.proxy_config();
+    let parsed = git_fetcher::parse_git_source_resolved(repo_url, &proxy_config);
     let cancel = Arc::new(AtomicBool::new(false));
     let temp_dir = git_fetcher::clone_repo_ref_scoped(
         &parsed.clone_url,
         parsed.branch.as_deref(),
         parsed.subpath.as_deref(),
         Some(&cancel),
-        proxy_url.as_deref(),
+        &proxy_config,
         None,
     )?;
     let result = (|| -> anyhow::Result<(String, String, String)> {
@@ -1952,11 +1952,11 @@ fn install_skillssh_action(
     active_scenario: Option<&str>,
 ) -> anyhow::Result<(String, String, String, String)> {
     let (source, skill_id_field) = parse_skillssh_shorthand(shorthand)?;
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let repo_url = format!("https://github.com/{}.git", source);
     let cancel = Arc::new(AtomicBool::new(false));
     let temp_dir =
-        git_fetcher::clone_repo_ref(&repo_url, None, Some(&cancel), proxy_url.as_deref())?;
+        git_fetcher::clone_repo_ref(&repo_url, None, Some(&cancel), &proxy_config)?;
     let result = (|| -> anyhow::Result<(String, String, String)> {
         let _lock = RepoLock::acquire_foreground("cli install skillssh")?;
         let skill_dir =
@@ -1995,7 +1995,7 @@ fn install_well_known_action(
     name: Option<&str>,
     active_scenario: Option<&str>,
 ) -> anyhow::Result<(String, String, String, String)> {
-    let downloaded = well_known::download_site_skill(site_url, store.proxy_url().as_deref())?;
+    let downloaded = well_known::download_site_skill(site_url, &store.proxy_config())?;
     let result = (|| -> anyhow::Result<(String, String, String)> {
         let _lock = RepoLock::acquire_foreground("cli install website skill")?;
         let (skill_id, install_result) = cmd::install_site_skill_dir(
@@ -2078,7 +2078,7 @@ fn run_update(
     all: bool,
 ) -> anyhow::Result<Vec<UpdateReport>> {
     let targets = select_skill_ids(store, reference, all)?;
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let mut reports = Vec::new();
 
     for skill in targets {
@@ -2097,7 +2097,7 @@ fn run_update(
         }
         let report = match skill.source_type.as_str() {
             "git" | "skillssh" => {
-                match cmd::update_git_skill_internal(store, &skill.id, proxy_url.as_deref(), None, None) {
+                match cmd::update_git_skill_internal(store, &skill.id, &proxy_config, None, None) {
                     Ok(r) => UpdateReport {
                         update_status: r.skill.update_status.clone(),
                         skill_id: skill.id.clone(),
@@ -2176,7 +2176,7 @@ fn run_check(
     force: bool,
 ) -> anyhow::Result<Vec<CheckReport>> {
     let targets = select_skill_ids(store, reference, all)?;
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let mut reports = Vec::new();
 
     for skill in targets {
@@ -2200,7 +2200,7 @@ fn run_check(
         // round-trips must not answer for it.
         let force = force || matches!(skill.source_type.as_str(), "local" | "import");
         let report =
-            match cmd::check_skill_update_internal(store, &skill.id, force, proxy_url.as_deref()) {
+            match cmd::check_skill_update_internal(store, &skill.id, force, &proxy_config) {
                 Ok(dto) => CheckReport {
                     skill_id: dto.id,
                     name: dto.name,
@@ -2430,9 +2430,9 @@ fn run_search(
     query: &str,
     limit: Option<usize>,
 ) -> anyhow::Result<Vec<SearchHit>> {
-    let proxy_url = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let bounded = limit.unwrap_or(60).clamp(1, 300);
-    let hits = skillssh_api::search_skills(query, bounded, proxy_url.as_deref())?;
+    let hits = skillssh_api::search_skills(query, bounded, &proxy_config)?;
     Ok(hits
         .into_iter()
         .map(|s| {

@@ -24,7 +24,7 @@ fn classify_git_chain(e: anyhow::Error) -> AppError {
 /// which has no store access. Called at the entry of every command that can
 /// touch the network.
 pub fn sync_proxy_pref(store: &SkillStore) {
-    git_backup::set_proxy_url(store.proxy_url());
+    git_backup::set_proxy_config(store.proxy_config());
 }
 
 /// Resolve the device name (§4.3 设备命名): the persisted setting, or a
@@ -309,8 +309,8 @@ fn connect_with_token(
         return Err(AppError::invalid_input("Invalid repository name"));
     }
 
-    let proxy_url = store.proxy_url();
-    let info = github_api::connect_backup_repo(token, repo_name, proxy_url.as_deref())
+    let proxy_config = store.proxy_config();
+    let info = github_api::connect_backup_repo(token, repo_name, &proxy_config)
         .map_err(AppError::network)?;
 
     git_credentials::store_credential(
@@ -347,8 +347,8 @@ pub async fn github_device_flow_start(
 ) -> Result<github_api::DeviceFlowStart, AppError> {
     let store = store.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let proxy_url = store.proxy_url();
-        github_api::device_flow_start(proxy_url.as_deref()).map_err(AppError::network)
+        let proxy_config = store.proxy_config();
+        github_api::device_flow_start(&proxy_config).map_err(AppError::network)
     })
     .await?
 }
@@ -372,8 +372,8 @@ pub async fn github_device_flow_poll(
     let store = store.inner().clone();
     sync_proxy_pref(&store);
     tokio::task::spawn_blocking(move || {
-        let proxy_url = store.proxy_url();
-        match github_api::device_flow_poll(&device_code, proxy_url.as_deref())
+        let proxy_config = store.proxy_config();
+        match github_api::device_flow_poll(&device_code, &proxy_config)
             .map_err(AppError::network)?
         {
             github_api::DevicePollOutcome::Pending => Ok(GithubDevicePollResult {

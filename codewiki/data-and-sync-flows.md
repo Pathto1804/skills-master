@@ -9,7 +9,7 @@
 - `scenarios` / `scenario_skills` / `scenario_skill_tools` / `active_scenario`：Preset（内部仍称 Scenario）定义、成员关系及 per-skill per-tool 开关。
 - `skill_tags`：技能标签多对多映射。
 - `projects`：项目工作区（`project`）与独立链接工作区（`linked`）配置。
-- `discovered_skills`、`settings`、`skillssh_cache`：本地扫描缓存、应用配置（敏感键如 `proxy_url`、`git_backup_remote_url` 经 AES-256-GCM 加密存储）与市场缓存。
+- `discovered_skills`、`settings`、`skillssh_cache`：本地扫描缓存、应用配置与市场缓存。`settings` 中 `proxy_mode`（非敏感，`system`/`manual`/`direct`）与加密键 `proxy_url` 共同描述代理配置；`proxy_mode` 缺失或非法时，由 `SkillStore::proxy_config()` 按 `proxy_url` 是否非空推导为 `manual` 或 `system`，`proxy_url` 在模式切换时保留。`git_backup_remote_url` 同样经 AES-256-GCM 加密存储。
 
 ## 2. 双写真理源：DB 与 `.skills-manager/` 元数据
 
@@ -45,7 +45,9 @@
 
 - **统一系统 `git` 传输与路径发现（`git_command.rs`, `git_backup.rs`, `git_fetcher.rs`）**：
   - 所有联网 Git 操作（备份 `fetch`/`push`/`ls-remote`/`clone` 与技能仓库 `ls-remote`/`clone`/`fetch`）均统一通过系统 `git` CLI 执行，优先查找 `PATH` 中的可执行文件，GUI 进程未继承完整 `PATH` 时按平台回退常见安装目录（Windows: `ProgramFiles\Git\cmd\git.exe`、`ProgramFiles(x86)\Git\cmd\git.exe`、`LOCALAPPDATA\Programs\Git\cmd\git.exe`；macOS/Linux: `/opt/homebrew/bin/git`、`/usr/local/bin/git`、`/usr/bin/git`）。
-  - 备份与拉取子进程均设置 `GIT_TERMINAL_PROMPT=0`、通过 `-c http.proxy=... -c https.proxy=...` 同步应用 `proxy_url` 配置、遵循 `NETWORK_TIMEOUT` / `run_git_watched`（300s）超时控制，并保留系统 `git` 原文 `stderr` 供 `AppError::classify_git_error` 与前端错误映射使用。
+  - 备份与拉取子进程均设置 `GIT_TERMINAL_PROMPT=0`，联网命令构造时统一经 `core/proxy` 在 git 子命令前注入动态代理参数（`direct` 注入空 `http.proxy=`/`https.proxy=` 并移除 6 个代理环境变量；`manual` 注入手动 URL；`system` 每次动态探测环境变量优先、OS 系统代理回退，命中时按协议注入并在有 bypass 时设置子进程 `NO_PROXY`，未命中则不注入以保留用户 `~/.gitconfig`）、遵循 `NETWORK_TIMEOUT` / `run_git_watched`（300s）超时控制，并保留系统 `git` 原文 `stderr` 供 `AppError::classify_git_error` 与前端错误映射使用。所有代理注入均使用子命令前 `-c` 与子进程局部环境，绝不修改 `~/.gitconfig`、系统 gitconfig 或用户项目配置。
+  - 技能缓存仓库仅在中央库私有 `cache/` 目录内、经规范路径守卫后执行 `git config --local --unset-all http.proxy/https.proxy` 清理历史残留；新 clone 将代理 `-c` 置于 `clone` 子命令之前，避免写入缓存 `.git/config`。
+- **HTTP 客户端统一代理（`core/proxy.rs`）**：技能市场（`skills.sh`）、GitHub 备份 OAuth/API、站点型技能下载与应用更新检查均经 `SkillStore::proxy_config()` 与统一 `reqwest` builder 适配构建；`direct` 显式 `no_proxy()`，`manual` 显式 `no_proxy()` + `Proxy::all`（支持 `socks5://` / `socks5h://`），`system` 优先依赖 `reqwest` 原生 `system-proxy`（环境变量 / Windows / macOS HTTP(S)），对 Linux `gsettings` 或仅 SOCKS 等原生未覆盖来源显式注入解析结果与 `NoProxy`。系统代理探测实时执行、不持久化缓存，托盘常驻期间切换即时生效。
 - **凭据注入（`git_credentials.rs`）**：
   - 备份远端 HTTPS 凭据保存在 OS Keychain（`keyring` 服务名 `skills-master-git-backup`）中，运行系统 `git` 时通过 `GIT_ASKPASS`（`<base_dir>/git-askpass.sh`）与 `SKILLS_MASTER_ASKPASS_*` 环境变量动态注入，不写入 `.git/config` 或 SQLite；技能源安装与更新检查复用系统 `git` 自身的凭据助手（如 GCM、`osxkeychain`、`libsecret`、`gh auth setup-git`）及 SSH 配置。
 - **纯本地 `git2` 能力边界（`git2` `default-features = false`）**：

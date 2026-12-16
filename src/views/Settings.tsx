@@ -68,6 +68,15 @@ import * as api from "../lib/tauri";
 import { applyTextSize } from "../lib/textScale";
 import { getErrorMessage } from "../lib/error";
 import { IS_MACOS, IS_WINDOWS } from "../lib/platform";
+import {
+  hasDetectedSystemProxy,
+  planProxyModeSwitch,
+  proxyStatusEndpoints,
+  shouldShowPacWarning,
+  validateManualProxySave,
+  type ProxyMode,
+  type ProxyStatus,
+} from "../lib/proxyConfig";
 import type { Theme } from "../hooks/useTheme";
 
 /** Platforms whose updater artifact can replace the running install.
@@ -189,6 +198,10 @@ export function Settings() {
   const [gitMergeEngineObject, setGitMergeEngineObject] = useState(true);
   const [proxyInput, setProxyInput] = useState("");
   const [proxySaving, setProxySaving] = useState(false);
+  const [proxyMode, setProxyMode] = useState<ProxyMode>("system");
+  const [proxyStatus, setProxyStatus] = useState<ProxyStatus | null>(null);
+  const [proxyStatusLoading, setProxyStatusLoading] = useState(false);
+  const [proxyManualOpen, setProxyManualOpen] = useState(false);
   const [textSize, setTextSize] = useState("default");
   const [autoUpdateInterval, setAutoUpdateInterval] = useState("off");
   const [autoUpdateApply, setAutoUpdateApply] = useState("off");
@@ -400,7 +413,12 @@ export function Settings() {
 
   useEffect(() => {
     api.getSettings("sync_mode").then((v) => { if (v) setSyncMode(v); });
-    api.getSettings("proxy_url").then((v) => { setProxyInput(v ?? ""); });
+    api.getProxyStatus().then((status) => {
+      setProxyStatus(status);
+      setProxyMode(status.mode);
+      setProxyInput(status.manual_url);
+      setProxyManualOpen(status.mode === "manual");
+    }).catch(() => {});
     api.getSettings("close_action").then((v) => { setCloseAction(v ?? ""); });
     api.getSettings("show_tray_icon").then((v) => {
       const normalized = (v ?? "true").trim().toLowerCase();
@@ -771,11 +789,11 @@ export function Settings() {
         toast.error(t("settings.updateRelocate"));
         return;
       }
-      // The updater plugin does not inherit the app's proxy setting the way
-      // `check_app_update` does. Without this, a user behind a proxy is told a
-      // new version exists and then cannot install it. The proxy given to
-      // check() is carried through to the download.
-      const proxy = (await api.getSettings("proxy_url")) || undefined;
+      // The updater plugin needs the active proxy passed explicitly in manual
+      // mode, and for OS sources its own reqwest cannot read (e.g. Linux
+      // gsettings). System env/OS proxies and direct mode need no override.
+      const proxyStatus = await api.getProxyStatus();
+      const proxy = proxyStatus.updater_proxy || undefined;
       const update = await checkUpdater(proxy ? { proxy } : undefined);
       if (!update) {
         toast.success(t("settings.noUpdate"));
@@ -839,15 +857,48 @@ export function Settings() {
     }
   };
 
+  const refreshProxyStatus = useCallback(async (syncManualInput: boolean) => {
+    setProxyStatusLoading(true);
+    try {
+      const status = await api.getProxyStatus();
+      setProxyStatus(status);
+      setProxyMode(status.mode);
+      if (syncManualInput) setProxyInput(status.manual_url);
+    } catch {
+      toast.error(t("common.error"));
+    } finally {
+      setProxyStatusLoading(false);
+    }
+  }, [t]);
+
+  const handleProxyModeChange = async (mode: ProxyMode) => {
+    const savedManualUrl = proxyStatus?.manual_url ?? proxyInput;
+    const plan = planProxyModeSwitch(mode, savedManualUrl);
+    setProxyMode(mode);
+    setProxyManualOpen(plan.showManualInput);
+    if (!plan.persist) return;
+    try {
+      await api.setSettings("proxy_mode", mode);
+      await refreshProxyStatus(false);
+    } catch {
+      toast.error(t("common.error"));
+    }
+  };
+
   const handleSaveProxy = async () => {
-    const trimmed = proxyInput.trim();
-    if (trimmed && !/^(https?|socks5):\/\//i.test(trimmed)) {
+    const validation = validateManualProxySave(proxyInput);
+    if (!validation.ok) {
       toast.error(t("settings.proxyUrlInvalid"));
       return;
     }
     setProxySaving(true);
     try {
-      await api.setSettings("proxy_url", trimmed);
+      await api.setSettings("proxy_url", validation.url);
+      await api.setSettings("proxy_mode", "manual");
+      setProxyInput(validation.url);
+      setProxyMode("manual");
+      setProxyManualOpen(true);
+      await refreshProxyStatus(false);
       toast.success(t("settings.proxyUrlSaved"));
     } catch {
       toast.error(t("common.error"));
@@ -1797,30 +1848,89 @@ export function Settings() {
           </h2>
           <div className="app-panel overflow-hidden divide-y divide-border-faint">
             <div className="px-4 py-3">
-              <h3 className="text-[14px] font-semibold text-primary">{t("settings.proxyUrl")}</h3>
-              <p className="mt-0.5 mb-2 text-[12px] text-muted">{t("settings.proxyUrlDesc")}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={proxyInput}
-                  onChange={(e) => setProxyInput(e.target.value)}
-                  placeholder={t("settings.proxyUrlPlaceholder")}
-                  className={`${fieldClass} min-w-0 flex-1 font-mono`}
-                />
-                <button
-                  onClick={handleSaveProxy}
-                  disabled={proxySaving}
-                  className={`${actionButtonClass} bg-surface-hover hover:bg-surface-active text-tertiary border-border`}
-                >
-                  {proxySaving ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <LinkIcon className="w-3 h-3" />
-                  )}
-                  {t("common.save")}
-                </button>
+              <p className="mb-2 text-[12px] text-muted">{t("settings.proxyModeDesc")}</p>
+              <div className="app-segmented flex-wrap bg-background">
+                {(["system", "manual", "direct"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => handleProxyModeChange(mode)}
+                    className={cn(
+                      segmentedButtonClass,
+                      proxyMode === mode
+                        ? "bg-surface-active text-secondary"
+                        : "text-muted hover:text-tertiary"
+                    )}
+                  >
+                    {t(`settings.proxyMode_${mode}`)}
+                  </button>
+                ))}
               </div>
             </div>
+
+            {proxyMode === "manual" && proxyManualOpen && (
+              <div className="px-4 py-3">
+                <h3 className="text-[14px] font-semibold text-primary">{t("settings.proxyUrl")}</h3>
+                <p className="mt-0.5 mb-2 text-[12px] text-muted">{t("settings.proxyUrlDesc")}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={proxyInput}
+                    onChange={(e) => setProxyInput(e.target.value)}
+                    placeholder={t("settings.proxyUrlPlaceholder")}
+                    className={`${fieldClass} min-w-0 flex-1 font-mono`}
+                  />
+                  <button
+                    onClick={handleSaveProxy}
+                    disabled={proxySaving}
+                    className={`${actionButtonClass} bg-surface-hover hover:bg-surface-active text-tertiary border-border`}
+                  >
+                    {proxySaving ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <LinkIcon className="w-3 h-3" />
+                    )}
+                    {t("common.save")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {proxyMode === "system" && (
+              <div className="px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    {proxyStatus && hasDetectedSystemProxy(proxyStatus) ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-all font-mono text-[12px] text-secondary">
+                          {proxyStatusEndpoints(proxyStatus).join(" · ")}
+                        </span>
+                        <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] text-muted">
+                          {proxyStatus.system_source === "env"
+                            ? t("settings.proxySourceEnv")
+                            : t("settings.proxySourceOs")}
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-[12px] text-muted">{t("settings.proxyNotDetected")}</p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => refreshProxyStatus(false)}
+                    disabled={proxyStatusLoading}
+                    className={`${actionButtonClass} bg-surface-hover hover:bg-surface-active text-tertiary border-border`}
+                  >
+                    <RefreshCw className={cn("w-3 h-3", proxyStatusLoading && "animate-spin")} />
+                    {t("settings.proxyRefresh")}
+                  </button>
+                </div>
+                {proxyStatus && shouldShowPacWarning(proxyStatus) && proxyStatus.pac_url && (
+                  <div className="mt-2 flex items-start gap-2 rounded-lg bg-surface-hover px-3 py-2 text-[12px] text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                    <p>{t("settings.proxyPacWarning", { url: proxyStatus.pac_url })}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
 

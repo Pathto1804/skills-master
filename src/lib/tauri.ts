@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProxyStatus } from "./proxyConfig";
 
 // ── Types ──
 
@@ -609,6 +610,9 @@ export interface AppUpdateInfo {
 
 export const checkAppUpdate = () =>
   invoke<AppUpdateInfo>("check_app_update");
+
+export const getProxyStatus = () =>
+  invoke<ProxyStatus>("get_proxy_status");
 
 /** Non-null when the app runs from somewhere an in-app update cannot be applied. */
 export const updateInstallBlocker = () =>

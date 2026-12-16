@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use super::audit_log::{AuditDraft, AuditEntry, MAX_ENTRIES as AUDIT_MAX_ENTRIES};
 use super::crypto;
+use super::proxy::ProxyConfig;
 
 /// Settings keys whose values are encrypted at rest with AES-256-GCM.
 const SENSITIVE_KEYS: &[&str] = &["proxy_url", "git_backup_remote_url"];
@@ -661,11 +662,13 @@ impl SkillStore {
 
     // ── Settings ──
 
-    pub fn proxy_url(&self) -> Option<String> {
-        self.get_setting("proxy_url")
-            .ok()
-            .flatten()
-            .filter(|s| !s.is_empty())
+    /// Unified proxy configuration entry point. Reads the persisted mode and
+    /// encrypted manual URL, deriving legacy defaults when `proxy_mode` is
+    /// absent or invalid.
+    pub fn proxy_config(&self) -> ProxyConfig {
+        let mode = self.get_setting("proxy_mode").ok().flatten();
+        let url = self.get_setting("proxy_url").ok().flatten();
+        ProxyConfig::from_settings(mode.as_deref(), url)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
@@ -1722,5 +1725,41 @@ mod tag_tests {
         let map = store.get_tags_map().unwrap();
         assert_eq!(map.get("a").unwrap(), &vec!["keep".to_string()]);
         assert!(map.get("b").is_none());
+    }
+
+    #[test]
+    fn proxy_config_derives_legacy_defaults_and_preserves_saved_url() {
+        use crate::core::proxy::ProxyMode;
+
+        let tmp = tempdir().unwrap();
+        let store = SkillStore::new(&tmp.path().join("test.db")).unwrap();
+
+        // Fresh store: no mode, no URL -> system.
+        let fresh = store.proxy_config();
+        assert_eq!(fresh.mode, ProxyMode::System);
+        assert!(fresh.url.is_none());
+
+        // Legacy user with only an encrypted proxy_url -> manual.
+        store
+            .set_setting("proxy_url", "http://127.0.0.1:7890")
+            .unwrap();
+        let legacy = store.proxy_config();
+        assert_eq!(legacy.mode, ProxyMode::Manual);
+        assert_eq!(legacy.url.as_deref(), Some("http://127.0.0.1:7890"));
+
+        // Switching to direct preserves the saved manual URL.
+        store.set_setting("proxy_mode", "direct").unwrap();
+        let direct = store.proxy_config();
+        assert_eq!(direct.mode, ProxyMode::Direct);
+        assert_eq!(direct.url.as_deref(), Some("http://127.0.0.1:7890"));
+
+        // Explicit modes round-trip.
+        store.set_setting("proxy_mode", "system").unwrap();
+        assert_eq!(store.proxy_config().mode, ProxyMode::System);
+        store.set_setting("proxy_mode", "manual").unwrap();
+        assert_eq!(store.proxy_config().mode, ProxyMode::Manual);
+        // Invalid mode falls back to manual because URL is non-empty.
+        store.set_setting("proxy_mode", "garbage").unwrap();
+        assert_eq!(store.proxy_config().mode, ProxyMode::Manual);
     }
 }

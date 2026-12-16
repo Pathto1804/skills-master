@@ -144,7 +144,7 @@ fn apply_enabled(store: &SkillStore) -> bool {
 }
 
 fn run_round_blocking(store: &SkillStore) -> Result<(), String> {
-    let proxy = store.proxy_url();
+    let proxy_config = store.proxy_config();
     let apply = apply_enabled(store);
     let ids: Vec<String> = store
         .get_all_skills()
@@ -170,7 +170,7 @@ fn run_round_blocking(store: &SkillStore) -> Result<(), String> {
         // Resolve the remote before taking the lock: the lock must never be
         // held across a network round-trip, or a slow remote fails every
         // concurrent user-initiated operation with a 20s "busy" (#315).
-        let prefetched = prefetch_skill_remote(store, &skill_id, true, proxy.as_deref());
+        let prefetched = prefetch_skill_remote(store, &skill_id, true, &proxy_config);
 
         // The check holds the repo lock; it must be released before applying,
         // because update_git_skill_internal acquires the lock itself.
@@ -199,7 +199,7 @@ fn run_round_blocking(store: &SkillStore) -> Result<(), String> {
         available += 1;
 
         if apply {
-            match update_git_skill_internal(store, &skill_id, proxy.as_deref(), None, None) {
+            match update_git_skill_internal(store, &skill_id, &proxy_config, None, None) {
                 Ok(result) if !result.pending_removals.is_empty() => {
                     held_back += 1;
                     log::info!(

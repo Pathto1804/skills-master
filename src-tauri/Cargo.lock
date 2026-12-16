@@ -4962,6 +4962,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "walkdir",
+ "windows-registry",
  "zip 2.4.2",
 ]
 
