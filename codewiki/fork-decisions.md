@@ -253,3 +253,21 @@
   - 若未来 `@tauri-apps/cli` 不再默认传递 `--bins`，新增的 `Verify CLI binary and version` 守卫会在上传与公开前立即失败阻断残缺版本。
   - 若 `workflow_dispatch` 正式发版在 `prepare` 打 tag 后的构建/验签阶段失败，`publish-release` 不会执行；需手动删除未公开 Draft 与对应未发布 tag，或修复后按 `AGENTS.md §4.8` 递增补丁号。
 - **影响文件**：`src-tauri/Cargo.toml`、`.github/workflows/{test,frontend,release}.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/ci-and-release-speedup.md`。
+
+---
+
+## [Fork-017] 2026-12-17 — macOS 兼容性改为每周定时巡检，维持不恢复 macOS 发版
+
+- **状态**：`accepted`（于 `chore/macos-weekly-compat-check` 分支落地，依据 [codewiki/specs/macos-weekly-compat-check.md](./specs/macos-weekly-compat-check.md)）
+- **背景**：`[Fork-016]` 将 `macos-tests` 收口为仅 `workflow_dispatch` 或 PR `run-macos` 标签触发后，macOS 编译与测试兼容性失去周期性约束：若数周甚至数月无人手动触发，窗口/Dock 激活策略（`src-tauri/src/lib.rs`）、Finder 集成（`src-tauri/src/core/file_manager.rs`）、`scutil --proxy` 解析（`src-tauri/src/core/proxy.rs`）与 macOS 设置命令（`src-tauri/src/commands/settings.rs`）等 4 处 `target_os = "macos"` 专有路径的编译错误或测试回归会静默积累；反之，仅为防止腐化而把未公证的 macOS 安装包重新塞回 Release 流水线，既会重新引入 Gatekeeper 拦截与 Keychain 反复弹窗，也会让 `macos-latest` 队列拥堵直接阻塞 Windows/Linux 正式发版。
+- **决策**：将「持续保活 macOS 编译与测试兼容性」与「对外发布 macOS 安装包」解耦：
+  1. **Release 流水线保持不动**：继续仅发布 `Windows-x64` 与 `Linux-x64`（`[Fork-007]`），不恢复 `.dmg` / `.app.tar.gz`，不新增任何 Apple 凭据、Secrets 或外部监控服务。
+  2. **`test.yml` 新增每周非整点定时巡检**：`schedule` 使用 UTC `17 3 * * 1`，定时事件下仅运行 `macos-tests`（`windows-tests` / `linux-tests` 显式排除 `schedule`），在 `refs/heads/main` 作用域内复用并刷新 macOS Rust 缓存，将回归发现窗口收敛至最多 7 天。
+  3. **保留既有按需触发与事件隔离**：`macos-tests` 继续支持手动 `workflow_dispatch` 与 PR `run-macos` 标签，并新增 `timeout-minutes: 45`，避免卡死 Runner 烧满默认 6 小时上限；`cancel-in-progress` 仍仅对 `pull_request` 生效，定时巡检不与 `push: main` 互相取消；日常 PR 与 `push: main` 保持零额外 macOS 开销与绿灯稳定性。
+- **现状锚点**：在 2026-12-16 `feat(proxy)` 合入 `main` 的 `Test` run `49834373255` 中，`macos-tests` 已在 `macos-latest` 完成编译并通过全部 Rust 测试；其余 Unix 路径持续受每次 PR 必跑的 `linux-tests` 保护。
+- **验收方式**：合入 `main` 后经用户授权执行一次手动 `workflow_dispatch`，核对 `macos-tests` 在 `macos-latest` 全量编译并通过，同时预热 `main` 的 macOS Rust 缓存。
+- **风险边界**：
+  - GitHub Actions 对连续 60 天无任何提交的仓库会自动暂停 `schedule` 工作流，恢复活跃后需在 Actions 页面重新启用；偶发 `macos-latest` 队列超时仅影响当次巡检记录，不影响 `main` 提交状态或发版流程。
+  - 未来如确需恢复 macOS 发版，有两条路径：① 无公证 ad-hoc 签名版（用户需手动绕过 Gatekeeper，体验差）；② 配置 6 个 Apple Secrets（`APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）恢复 Developer ID 签名与公证版。
+- **回滚方案**：改动仅涉及单个工作流与文档，无数据/协议副作用，可直接 `git revert` 对应提交。
+- **影响文件**：`.github/workflows/test.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/macos-weekly-compat-check.md`。
