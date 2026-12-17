@@ -157,14 +157,24 @@ Each result has `install_ref` (paste straight into `skills install`), `installs`
 # Re-fetch one skill (git/skillssh re-clones, local/import re-imports source dir)
 "$SM" skills update <skill-name-or-id>
 
-# Re-fetch every skill that can be refreshed (website skills come back skipped: true)
+# Overwrite a locally customized skill and reset its baseline to upstream
+"$SM" skills update <skill-name-or-id> --force
+
+# Re-fetch every skill that can be refreshed (website and customized skills are skipped)
 "$SM" skills update --all
+
+# Inspect or revert local edits against the machine-local baseline
+"$SM" skills diff <skill-name-or-id>
+"$SM" skills reset <skill-name-or-id> --yes
+"$SM" skills reset <skill-name-or-id> --file references/notes.md --yes
 
 # Just probe remote revisions, don't touch files
 "$SM" skills check --all
 ```
 
 If any skill fails to update, `update` exits non-zero with the usual error envelope on stderr; the per-skill reports still go to stdout, each failed one with its `error`, and the skills that did update stay updated. Naming a website skill is such a failure; `--all` passes over it instead.
+
+**Locally customized skills are protected by default**: each skill maintains a machine-local baseline snapshot (`<base_dir>/baselines/<skill_id>/`). `skills list` and `skills status` expose `customized` and `has_baseline` booleans. When `customized: true`, `skills update <ref>` without `--force` refuses with `skipped_customized: true` and a non-zero exit code, while `skills update --all` skips it (`skipped: true`, `skipped_customized: true`, `error: null`) without blocking clean skills. Use `skills diff <ref>` (or `--json` for structured hunks) to inspect `Base -> Local` changes, `skills reset <ref> [--file <path>] --yes` to revert to the baseline, or `--force` only when the user explicitly confirms overwriting local edits.
 
 Git updates that finish looking for a skill (including the skills.sh locator fallback) and confirm it is absent now return `update_status: "source_gone"`, `refreshed: false`, and `error: null`. This is a terminal source state, not a successful refresh or an update failure; the local copy and source binding are kept. Previously this case returned a non-null `error` and failed the command. Scripts must read `update_status` rather than infer "up to date" from `refreshed: false`. Every update report now includes `update_status`.
 

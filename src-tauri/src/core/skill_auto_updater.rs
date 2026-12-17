@@ -143,6 +143,19 @@ fn apply_enabled(store: &SkillStore) -> bool {
     )
 }
 
+fn should_skip_customized_apply(store: &SkillStore, skill_id: &str) -> bool {
+    store
+        .get_skill_by_id(skill_id)
+        .ok()
+        .flatten()
+        .is_some_and(|skill| {
+            crate::core::baseline::is_skill_customized(
+                skill_id,
+                std::path::Path::new(&skill.central_path),
+            )
+        })
+}
+
 fn run_round_blocking(store: &SkillStore) -> Result<(), String> {
     let proxy_config = store.proxy_config();
     let apply = apply_enabled(store);
@@ -199,6 +212,14 @@ fn run_round_blocking(store: &SkillStore) -> Result<(), String> {
         available += 1;
 
         if apply {
+            if should_skip_customized_apply(store, &skill_id) {
+                held_back += 1;
+                log::info!(
+                    "skill auto-updater: skipping {skill_id} — local customizations detected; \
+                     update manually to review"
+                );
+                continue;
+            }
             match update_git_skill_internal(store, &skill_id, &proxy_config, None, None) {
                 Ok(result) if !result.pending_removals.is_empty() => {
                     held_back += 1;
@@ -302,5 +323,53 @@ mod tests {
         // every tick — the fallback should be "not due".
         let past = Utc::now() - chrono::Duration::hours(1);
         assert!(!is_due(Some(past), Duration::MAX));
+    }
+
+    #[test]
+    fn customized_skill_skips_auto_apply() {
+        use crate::core::{baseline, central_repo, content_hash, skill_store::SkillRecord};
+        let _guard = central_repo::test_base_dir_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let base_dir = tmp.path().join("base");
+        let skills_dir = base_dir.join("skills");
+        let skill_dir = skills_dir.join("demo");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "# Base\n").unwrap();
+        central_repo::set_test_base_dir_override(Some(base_dir.clone()));
+
+        let store = SkillStore::new(&base_dir.join("skills.db")).unwrap();
+        let hash = content_hash::hash_directory(&skill_dir).unwrap();
+        store
+            .insert_skill(&SkillRecord {
+                id: "s1".into(),
+                name: "demo".into(),
+                description: None,
+                source_type: "git".into(),
+                source_ref: Some("https://example.com/repo.git".into()),
+                source_ref_resolved: None,
+                source_subpath: None,
+                source_branch: None,
+                source_revision: Some("rev1".into()),
+                remote_revision: Some("rev2".into()),
+                central_path: skill_dir.to_string_lossy().to_string(),
+                content_hash: Some(hash),
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+                status: "ok".into(),
+                update_status: "update_available".into(),
+                last_checked_at: Some(1),
+                last_check_error: None,
+            })
+            .unwrap();
+
+        baseline::write_baseline_from_dir("s1", &skill_dir).unwrap();
+        assert!(!should_skip_customized_apply(&store, "s1"));
+
+        std::fs::write(skill_dir.join("SKILL.md"), "# Customized\n").unwrap();
+        baseline::invalidate_local_cache(&skill_dir);
+        assert!(should_skip_customized_apply(&store, "s1"));
+
+        central_repo::set_test_base_dir_override(None);
     }
 }

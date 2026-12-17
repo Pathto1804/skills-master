@@ -390,6 +390,21 @@ impl SkillStore {
         Ok(())
     }
 
+    pub fn update_skill_content_and_description(
+        &self,
+        id: &str,
+        description: Option<&str>,
+        content_hash: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        conn.execute(
+            "UPDATE skills SET description = ?1, content_hash = ?2, updated_at = ?3 WHERE id = ?4",
+            params![description, content_hash, now, id],
+        )?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update_skill_after_reinstall(
         &self,

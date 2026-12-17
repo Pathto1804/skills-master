@@ -188,6 +188,9 @@ pub struct BatchUpdateSkillsResult {
     /// version does not have. Named so the user can go and look, rather than
     /// wondering why the badge did not clear.
     pub held_back: Vec<String>,
+    /// Skills skipped because they have local customizations against their
+    /// baseline.
+    pub skipped_customized: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -225,6 +228,8 @@ pub struct ManagedSkillDto {
     pub targets: Vec<TargetDto>,
     pub preset_ids: Vec<String>,
     pub tags: Vec<String>,
+    pub customized: bool,
+    pub has_baseline: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -287,7 +292,7 @@ pub struct SkillSourceDiffDto {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SkillSourceDiffEntryDto {
     pub relative_path: String,
     /// "added" | "removed" | "modified"
@@ -300,6 +305,15 @@ pub struct SkillSourceDiffEntryDto {
     pub updated_text: Option<String>,
     pub executable_before: bool,
     pub executable_after: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalDiffDto {
+    pub skill_id: String,
+    pub has_baseline: bool,
+    pub is_customized: bool,
+    pub entries: Vec<SkillSourceDiffEntryDto>,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -648,6 +662,126 @@ pub async fn reveal_skill_folder(
     .await?
 }
 
+#[tauri::command]
+pub async fn read_skill_file_for_edit(
+    skill_id: String,
+    relative_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::skill_editor::EditableSkillFileDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_editor::read_skill_file_for_edit(&store, &skill_id, &relative_path)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn write_skill_file(
+    skill_id: String,
+    relative_path: String,
+    content: String,
+    expected_hash: String,
+    force: bool,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::skill_editor::WriteSkillFileResultDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_editor::write_skill_file(
+            &store,
+            &skill_id,
+            &relative_path,
+            &content,
+            &expected_hash,
+            force,
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn create_skill_file(
+    skill_id: String,
+    relative_path: String,
+    initial_content: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::skill_editor::WriteSkillFileResultDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_editor::create_skill_file(
+            &store,
+            &skill_id,
+            &relative_path,
+            &initial_content,
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn delete_skill_file(
+    skill_id: String,
+    relative_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_editor::delete_skill_file(&store, &skill_id, &relative_path)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn open_skill_file_externally(
+    skill_id: String,
+    relative_path: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<(), AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_editor::open_skill_file_externally(&store, &skill_id, &relative_path)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn get_skill_local_diff(
+    skill_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<LocalDiffDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = skill_central_dir(&store, &skill_id)?;
+        let summary = crate::core::baseline::compute_local_diff(&skill_id, &dir)
+            .map_err(AppError::io)?;
+        Ok(LocalDiffDto {
+            skill_id,
+            has_baseline: summary.has_baseline,
+            is_customized: summary.is_customized,
+            entries: summary.entries,
+            truncated: summary.truncated,
+        })
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn reset_skill_to_baseline(
+    skill_id: String,
+    relative_path: Option<String>,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<ManagedSkillDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::baseline::reset_skill_to_baseline(
+            &store,
+            &skill_id,
+            relative_path.as_deref(),
+        )?;
+        managed_skill_by_id(&store, &skill_id)
+    })
+    .await?
+}
+
 /// Files larger than this are flagged but not sent to the frontend — the
 /// line diff is O(n²), so previewing a huge file would hang the UI.
 const MAX_DIFF_FILE_BYTES: usize = 256 * 1024;
@@ -683,27 +817,38 @@ enum DiffSide {
     Unreadable,
 }
 
-fn read_diff_side(path: &Path) -> DiffSide {
+fn read_diff_side(path: &Path, max_file_bytes: usize) -> DiffSide {
     use std::io::Read;
     let len = match std::fs::metadata(path) {
-        Ok(m) if m.len() > MAX_DIFF_FILE_BYTES as u64 => return DiffSide::TooLarge(m.len()),
+        Ok(m) if m.len() > max_file_bytes as u64 => return DiffSide::TooLarge(m.len()),
         Ok(m) => m.len(),
         Err(_) => return DiffSide::Unreadable,
     };
     // Read no more than the limit even if the file grew since the stat.
     let mut bytes = Vec::with_capacity(len as usize);
     let read = std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_DIFF_FILE_BYTES as u64 + 1).read_to_end(&mut bytes));
+        .and_then(|f| f.take(max_file_bytes as u64 + 1).read_to_end(&mut bytes));
     match read {
-        Ok(_) if bytes.len() > MAX_DIFF_FILE_BYTES => DiffSide::TooLarge(bytes.len() as u64),
+        Ok(_) if bytes.len() > max_file_bytes => DiffSide::TooLarge(bytes.len() as u64),
         Ok(_) => DiffSide::Bytes(bytes),
         Err(_) => DiffSide::Unreadable,
     }
 }
 
-fn classify_diff_side(side: DiffSide) -> (&'static str, Option<String>) {
+fn classify_diff_side(side: DiffSide, max_file_bytes: usize) -> (&'static str, Option<String>) {
     match side {
-        DiffSide::Bytes(bytes) => classify_diff_bytes(Some(bytes)),
+        DiffSide::Bytes(bytes) => {
+            if bytes.len() > max_file_bytes {
+                ("too_large", None)
+            } else if bytes.contains(&0) {
+                ("binary", None)
+            } else {
+                match String::from_utf8(bytes) {
+                    Ok(text) => ("text", Some(text)),
+                    Err(_) => ("binary", None),
+                }
+            }
+        }
         DiffSide::TooLarge(_) => ("too_large", None),
         DiffSide::Unreadable => ("binary", None),
     }
@@ -740,9 +885,9 @@ fn same_large_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-struct SourceDiffEntries {
-    entries: Vec<SkillSourceDiffEntryDto>,
-    truncated: bool,
+pub(crate) struct SourceDiffEntries {
+    pub(crate) entries: Vec<SkillSourceDiffEntryDto>,
+    pub(crate) truncated: bool,
 }
 
 /// Diff the whole content scope of two skill directories. `original_dir` is
@@ -750,6 +895,14 @@ struct SourceDiffEntries {
 /// file enumeration as the hash so it reports exactly what flips the badge,
 /// within the preview's limits ([`MAX_DIFF_ENTRIES`], [`MAX_DIFF_TEXT_BYTES`]).
 fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceDiffEntries {
+    build_dir_diff_entries(original_dir, updated_dir, MAX_DIFF_FILE_BYTES)
+}
+
+pub(crate) fn build_dir_diff_entries(
+    original_dir: &Path,
+    updated_dir: &Path,
+    max_file_bytes: usize,
+) -> SourceDiffEntries {
     use crate::core::content_hash::{self, ContentEntry};
     use std::collections::BTreeMap;
 
@@ -772,7 +925,8 @@ fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceD
     for key in keys {
         let entry = match (original.get(key), updated.get(key)) {
             (None, Some(u)) => {
-                let (kind, text) = classify_diff_side(read_diff_side(&u.path));
+                let (kind, text) =
+                    classify_diff_side(read_diff_side(&u.path, max_file_bytes), max_file_bytes);
                 SkillSourceDiffEntryDto {
                     relative_path: key.clone(),
                     status: "added".into(),
@@ -784,7 +938,8 @@ fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceD
                 }
             }
             (Some(o), None) => {
-                let (kind, text) = classify_diff_side(read_diff_side(&o.path));
+                let (kind, text) =
+                    classify_diff_side(read_diff_side(&o.path, max_file_bytes), max_file_bytes);
                 SkillSourceDiffEntryDto {
                     relative_path: key.clone(),
                     status: "removed".into(),
@@ -796,8 +951,8 @@ fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceD
                 }
             }
             (Some(o), Some(u)) => {
-                let o_side = read_diff_side(&o.path);
-                let u_side = read_diff_side(&u.path);
+                let o_side = read_diff_side(&o.path, max_file_bytes);
+                let u_side = read_diff_side(&u.path, max_file_bytes);
                 let exec_before = o.is_executable();
                 let exec_after = u.is_executable();
                 let bytes_equal = match (&o_side, &u_side) {
@@ -822,8 +977,8 @@ fn build_source_diff_entries(original_dir: &Path, updated_dir: &Path) -> SourceD
                         executable_after: exec_after,
                     }
                 } else {
-                    let (o_kind, o_text) = classify_diff_side(o_side);
-                    let (u_kind, u_text) = classify_diff_side(u_side);
+                    let (o_kind, o_text) = classify_diff_side(o_side, max_file_bytes);
+                    let (u_kind, u_text) = classify_diff_side(u_side, max_file_bytes);
                     let (kind, original_text, updated_text) =
                         if o_kind == "text" && u_kind == "text" {
                             ("text", o_text, u_text)
@@ -1066,6 +1221,9 @@ pub fn delete_managed_skills_by_ids(
             }
 
             store.delete_skill(skill_id)?;
+            if let Err(err) = crate::core::baseline::remove_baseline(skill_id) {
+                log::warn!("Failed to remove baseline for {skill_id}: {err}");
+            }
             store.log_audit(
                 AuditDraft::new("remove")
                     .skill(skill_id.clone(), skill.name.clone())
@@ -2259,6 +2417,90 @@ pub async fn reimport_local_skill(
     .await?
 }
 
+pub fn batch_update_skills_internal(
+    store: &SkillStore,
+    skill_ids: &[String],
+    proxy_config: &ProxyConfig,
+) -> Result<BatchUpdateSkillsResult, AppError> {
+    let mut refreshed = 0usize;
+    let mut unchanged = 0usize;
+    let mut source_gone = Vec::new();
+    let mut failed = Vec::new();
+    let mut held_back = Vec::new();
+    let mut skipped_customized = Vec::new();
+
+    for skill_id in skill_ids {
+        let skill = match store.get_skill_by_id(skill_id).map_err(AppError::db)? {
+            Some(skill) => skill,
+            None => {
+                failed.push(format!("{skill_id}: Skill not found"));
+                continue;
+            }
+        };
+
+        if crate::core::baseline::is_skill_customized(
+            &skill.id,
+            Path::new(&skill.central_path),
+        ) {
+            skipped_customized.push(skill.name.clone());
+            continue;
+        }
+
+        match skill.source_type.as_str() {
+            "git" | "skillssh" => {
+                let outcome = update_git_skill_internal(
+                    store,
+                    skill_id,
+                    proxy_config,
+                    None,
+                    None,
+                );
+                log_update_outcome(store, skill_id, "git", outcome.as_ref());
+                match outcome {
+                    Ok(result) if result.skill.update_status == "source_gone" => {
+                        source_gone.push(skill.name.clone());
+                    }
+                    Ok(result) if !result.pending_removals.is_empty() => {
+                        // Held back rather than applied: it would have taken
+                        // away files the new version does not have, and a
+                        // batch has nobody to ask.
+                        held_back.push(skill.name.clone());
+                    }
+                    Ok(result) => {
+                        if result.content_changed {
+                            refreshed += 1;
+                        } else {
+                            unchanged += 1;
+                        }
+                    }
+                    Err(err) => failed.push(format!("{}: {}", skill.name, err.message)),
+                }
+            }
+            "local" | "import" => {
+                let outcome = reimport_local_skill_internal(store, skill_id, None);
+                log_reimport_outcome(store, skill_id, outcome.as_ref());
+                match outcome {
+                    Ok(result) if !result.pending_removals.is_empty() => {
+                        held_back.push(skill.name.clone());
+                    }
+                    Ok(_) => refreshed += 1,
+                    Err(err) => failed.push(format!("{}: {}", skill.name, err.message)),
+                }
+            }
+            _ => failed.push(format!("{}: Source type cannot be refreshed", skill.name)),
+        }
+    }
+
+    Ok(BatchUpdateSkillsResult {
+        source_gone,
+        refreshed,
+        unchanged,
+        failed,
+        held_back,
+        skipped_customized,
+    })
+}
+
 #[tauri::command]
 pub async fn batch_update_skills(
     skill_ids: Vec<String>,
@@ -2267,73 +2509,7 @@ pub async fn batch_update_skills(
     let store = store.inner().clone();
     let proxy_config = store.proxy_config();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut refreshed = 0usize;
-        let mut unchanged = 0usize;
-        let mut source_gone = Vec::new();
-        let mut failed = Vec::new();
-        let mut held_back = Vec::new();
-
-        for skill_id in skill_ids {
-            let skill = match store.get_skill_by_id(&skill_id).map_err(AppError::db)? {
-                Some(skill) => skill,
-                None => {
-                    failed.push(format!("{skill_id}: Skill not found"));
-                    continue;
-                }
-            };
-
-            match skill.source_type.as_str() {
-                "git" | "skillssh" => {
-                    let outcome = update_git_skill_internal(
-                        &store,
-                        &skill_id,
-                        &proxy_config,
-                        None,
-                        None,
-                    );
-                    log_update_outcome(&store, &skill_id, "git", outcome.as_ref());
-                    match outcome {
-                        Ok(result) if result.skill.update_status == "source_gone" => {
-                            source_gone.push(skill.name.clone());
-                        }
-                        Ok(result) if !result.pending_removals.is_empty() => {
-                            // Held back rather than applied: it would have taken
-                            // away files the new version does not have, and a
-                            // batch has nobody to ask.
-                            held_back.push(skill.name.clone());
-                        }
-                        Ok(result) => {
-                            if result.content_changed {
-                                refreshed += 1;
-                            } else {
-                                unchanged += 1;
-                            }
-                        }
-                        Err(err) => failed.push(format!("{}: {}", skill.name, err.message)),
-                    }
-                }
-                "local" | "import" => {
-                    let outcome = reimport_local_skill_internal(&store, &skill_id, None);
-                    log_reimport_outcome(&store, &skill_id, outcome.as_ref());
-                    match outcome {
-                        Ok(result) if !result.pending_removals.is_empty() => {
-                            held_back.push(skill.name.clone());
-                        }
-                        Ok(_) => refreshed += 1,
-                        Err(err) => failed.push(format!("{}: {}", skill.name, err.message)),
-                    }
-                }
-                _ => failed.push(format!("{}: Source type cannot be refreshed", skill.name)),
-            }
-        }
-
-        Ok(BatchUpdateSkillsResult {
-            source_gone,
-            refreshed,
-            unchanged,
-            failed,
-            held_back,
-        })
+        batch_update_skills_internal(&store, &skill_ids, &proxy_config)
     })
     .await?
 }
@@ -2410,6 +2586,13 @@ pub async fn relink_local_skill_source(
 
             swap_skill_directory(&staged_path, Path::new(&skill.central_path))?;
             staged_guard.release();
+            crate::core::baseline::invalidate_local_cache(Path::new(&skill.central_path));
+            if let Err(err) = crate::core::baseline::write_baseline_from_dir(
+                &skill.id,
+                Path::new(&skill.central_path),
+            ) {
+                log::warn!("Failed to refresh baseline after relink for {}: {err}", skill.id);
+            }
             store
                 .update_skill_after_reinstall(
                     &skill.id,
@@ -2521,6 +2704,9 @@ fn managed_skill_to_dto(
         .description
         .filter(|s| !s.trim().is_empty())
         .or(skill.description);
+    let has_baseline = crate::core::baseline::has_baseline(&skill.id);
+    let customized = has_baseline
+        && crate::core::baseline::is_skill_customized(&skill.id, Path::new(&skill.central_path));
 
     ManagedSkillDto {
         id: skill.id,
@@ -2544,6 +2730,8 @@ fn managed_skill_to_dto(
         targets,
         preset_ids,
         tags,
+        customized,
+        has_baseline,
     }
 }
 
@@ -2734,9 +2922,19 @@ fn apply_git_skill_update(
 
         let new_hash =
             crate::core::content_hash::hash_directory(&skill_dir).map_err(AppError::io)?;
-        let content_changed = skill.content_hash.as_deref() != Some(new_hash.as_str());
         let source_subpath = git_fetcher::relative_subpath(temp_dir, &skill_dir);
         let _lock = RepoLock::acquire_foreground("update installed skill").map_err(AppError::db)?;
+
+        let central_path = Path::new(&skill.central_path);
+        let central_differs_from_upstream = if central_path.exists() {
+            crate::core::content_hash::hash_directory(central_path)
+                .map(|h| h != new_hash)
+                .unwrap_or(true)
+        } else {
+            true
+        };
+        let content_changed = skill.content_hash.as_deref() != Some(new_hash.as_str())
+            || central_differs_from_upstream;
 
         // Stage first, then compare. The tree that lands in the library is the
         // installer's output, not the raw checkout — it drops `.git` and every
@@ -2794,6 +2992,13 @@ fn apply_git_skill_update(
             // Only now is it the library's. Releasing before the swap left the
             // staged directory behind whenever its first rename failed.
             staged_guard.release();
+            crate::core::baseline::invalidate_local_cache(Path::new(&skill.central_path));
+            if let Err(err) = crate::core::baseline::write_baseline_from_dir(
+                &skill.id,
+                Path::new(&skill.central_path),
+            ) {
+                log::warn!("Failed to refresh baseline for {}: {err}", skill.id);
+            }
 
             store
                 .update_skill_source_metadata(
@@ -2818,6 +3023,9 @@ fn apply_git_skill_update(
             resync_copy_targets(store, &skill.id)?;
             sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::db)?;
         } else {
+            if let Err(err) = crate::core::baseline::write_baseline_from_dir(&skill.id, &skill_dir) {
+                log::warn!("Failed to refresh baseline for {}: {err}", skill.id);
+            }
             store
                 .update_skill_source_metadata(
                     &skill.id,
@@ -3047,6 +3255,13 @@ pub fn set_git_source_internal(
                     })
                     .map_err(AppError::io)?;
             swap_skill_directory(&staged_path, Path::new(&skill.central_path))?;
+            crate::core::baseline::invalidate_local_cache(Path::new(&skill.central_path));
+            if let Err(err) = crate::core::baseline::write_baseline_from_dir(
+                &skill.id,
+                Path::new(&skill.central_path),
+            ) {
+                log::warn!("Failed to refresh baseline after set_git_source for {}: {err}", skill.id);
+            }
             install_result.description
         } else {
             skill.description.clone()
@@ -3201,6 +3416,13 @@ pub fn reimport_local_skill_internal(
         swap_skill_directory(&staged_path, Path::new(&skill.central_path))?;
         // Only now is it the library's; before this the guard still owns it.
         staged_guard.release();
+        crate::core::baseline::invalidate_local_cache(Path::new(&skill.central_path));
+        if let Err(err) = crate::core::baseline::write_baseline_from_dir(
+            &skill.id,
+            Path::new(&skill.central_path),
+        ) {
+            log::warn!("Failed to refresh baseline after reimport for {}: {err}", skill.id);
+        }
         store
             .update_skill_after_install(
                 &skill.id,
@@ -3556,6 +3778,12 @@ fn store_installed_skill_db_only_unlocked(
                 .add_skill_to_scenario(scenario_id, &existing.id)
                 .map_err(AppError::db)?;
         }
+        crate::core::baseline::invalidate_local_cache(&result.central_path);
+        if let Err(err) =
+            crate::core::baseline::write_baseline_from_dir(&existing.id, &result.central_path)
+        {
+            log::warn!("Failed to write baseline for {}: {err}", existing.id);
+        }
         return Ok((existing.id, true));
     }
 
@@ -3588,6 +3816,10 @@ fn store_installed_skill_db_only_unlocked(
         store
             .add_skill_to_scenario(scenario_id, &id)
             .map_err(AppError::db)?;
+    }
+    crate::core::baseline::invalidate_local_cache(&result.central_path);
+    if let Err(err) = crate::core::baseline::write_baseline_from_dir(&id, &result.central_path) {
+        log::warn!("Failed to write baseline for {id}: {err}");
     }
 
     Ok((id, false))
@@ -3782,6 +4014,15 @@ fn local_source_status(
     source: &Path,
     live_hash: &str,
 ) -> (&'static str, Option<String>) {
+    if let Some(matches) =
+        crate::core::baseline::local_source_matches_baseline(&skill.id, source, live_hash)
+    {
+        return if matches {
+            ("up_to_date", None)
+        } else {
+            ("update_available", None)
+        };
+    }
     match skill.content_hash.as_deref() {
         None => ("local_only", None),
         Some(stored) if stored == live_hash => ("up_to_date", None),
@@ -6794,6 +7035,143 @@ mod tests {
         assert_eq!(
             fresh_store.get_tags_for_skill("s2").unwrap(),
             vec!["added".to_string(), "keep".to_string()]
+        );
+    }
+
+    #[test]
+    fn batch_update_skills_skips_customized_and_refreshes_clean() {
+        let repo = test_repo();
+        let src_custom = repo._tmp.path().join("src-custom");
+        let src_clean = repo._tmp.path().join("src-clean");
+        fs::create_dir_all(&src_custom).unwrap();
+        fs::create_dir_all(&src_clean).unwrap();
+        fs::write(src_custom.join("SKILL.md"), "---\nname: custom-skill\n---\nv1\n").unwrap();
+        fs::write(src_clean.join("SKILL.md"), "---\nname: clean-skill\n---\nv1\n").unwrap();
+
+        let summary = confirm_local_batch_import_internal(
+            &repo.store,
+            repo._tmp.path().to_str().unwrap(),
+            &[
+                SkillInstallItem {
+                    rel_path: "src-custom".into(),
+                    name: "custom-skill".into(),
+                },
+                SkillInstallItem {
+                    rel_path: "src-clean".into(),
+                    name: "clean-skill".into(),
+                },
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(summary.installed_count, 2);
+
+        let all = repo.store.get_all_skills().unwrap();
+        let custom_rec = all.iter().find(|s| s.name == "custom-skill").unwrap();
+        let clean_rec = all.iter().find(|s| s.name == "clean-skill").unwrap();
+        assert!(crate::core::baseline::has_baseline(&custom_rec.id));
+        assert!(crate::core::baseline::has_baseline(&clean_rec.id));
+
+        // Customize one skill in central library, and update both upstream sources
+        fs::write(
+            Path::new(&custom_rec.central_path).join("SKILL.md"),
+            "---\nname: custom-skill\n---\nlocal edit\n",
+        )
+        .unwrap();
+        crate::core::baseline::invalidate_local_cache(Path::new(&custom_rec.central_path));
+        fs::write(src_custom.join("SKILL.md"), "---\nname: custom-skill\n---\nv2\n").unwrap();
+        fs::write(src_clean.join("SKILL.md"), "---\nname: clean-skill\n---\nv2\n").unwrap();
+
+        let result = batch_update_skills_internal(
+            &repo.store,
+            &[custom_rec.id.clone(), clean_rec.id.clone()],
+            &repo.store.proxy_config(),
+        )
+        .unwrap();
+
+        assert_eq!(result.skipped_customized, vec!["custom-skill".to_string()]);
+        assert_eq!(result.refreshed, 1);
+        assert_eq!(
+            fs::read_to_string(Path::new(&custom_rec.central_path).join("SKILL.md")).unwrap(),
+            "---\nname: custom-skill\n---\nlocal edit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(Path::new(&clean_rec.central_path).join("SKILL.md")).unwrap(),
+            "---\nname: clean-skill\n---\nv2\n"
+        );
+
+        // Deleting a skill cleans up its baseline
+        delete_managed_skills_by_ids(&repo.store, &[custom_rec.id.clone()]).unwrap();
+        assert!(!crate::core::baseline::has_baseline(&custom_rec.id));
+    }
+
+    #[test]
+    fn local_source_status_uses_baseline_when_present() {
+        let repo = test_repo();
+        let src = repo._tmp.path().join("src-local");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: s1\n---\nv1\n").unwrap();
+
+        let dir = write_skill_dir("s1");
+        fs::write(dir.join("SKILL.md"), "---\nname: s1\n---\nv1\n").unwrap();
+        let hash = crate::core::content_hash::hash_directory(&dir).unwrap();
+        let mut rec = sample_skill("s1", "s1", &dir);
+        rec.source_type = "local".into();
+        rec.source_ref = Some(src.to_string_lossy().to_string());
+        rec.content_hash = Some(hash);
+        repo.store.insert_skill(&rec).unwrap();
+        crate::core::baseline::write_baseline_from_dir("s1", &dir).unwrap();
+
+        // Customize central copy -> source matches baseline, so still up_to_date
+        fs::write(dir.join("SKILL.md"), "---\nname: s1\n---\nlocal edit\n").unwrap();
+        crate::core::baseline::invalidate_local_cache(&dir);
+        let live_hash = crate::core::content_hash::hash_directory(&src).unwrap();
+        assert_eq!(local_source_status(&rec, &src, &live_hash).0, "up_to_date");
+
+        // Update source -> update_available
+        fs::write(src.join("SKILL.md"), "---\nname: s1\n---\nv2\n").unwrap();
+        let live_hash_v2 = crate::core::content_hash::hash_directory(&src).unwrap();
+        assert_eq!(
+            local_source_status(&rec, &src, &live_hash_v2).0,
+            "update_available"
+        );
+    }
+
+    #[test]
+    fn apply_git_skill_update_overwrites_external_disk_edits_when_db_hash_matches_upstream() {
+        let repo = test_repo();
+        let (dir, url, first) = monorepo(&repo);
+        insert_monorepo_skill(&repo.store, "a", &url, Some("skills/a"), &first);
+        let stored = repo.store.get_skill_by_id("a").unwrap().unwrap();
+        let source = git_source_from_skill(&stored).unwrap();
+
+        // First sync so DB content_hash and baseline reflect upstream `first`
+        let res = apply_git_skill_update(&repo.store, &stored, &source, &dir, &first, None).unwrap();
+        assert!(res.content_changed);
+        let central = PathBuf::from(&res.skill.central_path);
+        let upstream_skill_md = fs::read_to_string(central.join("SKILL.md")).unwrap();
+
+        // Simulate external disk edit without updating DB `content_hash`
+        fs::write(central.join("SKILL.md"), "---\nname: a\n---\n# external edit\n").unwrap();
+        crate::core::baseline::invalidate_local_cache(&central);
+        assert!(crate::core::baseline::is_skill_customized("a", &central));
+
+        // Forced / manual update to same upstream revision must still overwrite central copy
+        let stored_after_edit = repo.store.get_skill_by_id("a").unwrap().unwrap();
+        let forced = apply_git_skill_update(
+            &repo.store,
+            &stored_after_edit,
+            &source,
+            &dir,
+            &first,
+            None,
+        )
+        .unwrap();
+        assert!(forced.content_changed);
+        assert!(!forced.skill.customized);
+        assert_eq!(
+            fs::read_to_string(central.join("SKILL.md")).unwrap(),
+            upstream_skill_md
         );
     }
 }

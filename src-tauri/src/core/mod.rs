@@ -1,6 +1,7 @@
 pub mod app_state;
 pub mod audit_log;
 pub mod auto_backup;
+pub mod baseline;
 pub mod central_repo;
 pub mod cli_bridge;
 pub mod content_hash;
@@ -28,6 +29,7 @@ pub mod repo_lock;
 pub mod scanner;
 pub mod scenario_service;
 pub mod skill_auto_updater;
+pub mod skill_editor;
 pub mod skill_metadata;
 pub mod skill_store;
 pub mod skillssh_api;
