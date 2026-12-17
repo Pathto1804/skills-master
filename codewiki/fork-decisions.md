@@ -276,7 +276,7 @@
 
 ## [Fork-018] 2026-12-17 — 技能本地基线快照、内置 CodeMirror 6 编辑与全路径防覆盖守卫（Phase 1 已落地）
 
-- **状态**：`accepted`（Phase 1 已于 `feat/local-skill-editing-and-baselines` 分支落地，依据 [codewiki/specs/local-skill-editing-and-three-way-merge.md](./specs/local-skill-editing-and-three-way-merge.md)；Phase 2 `core/skill_merge.rs` 与 `SkillMergeReview.tsx` 三方合并流待独立分支 `feat/skill-three-way-merge` 推进）
+- **状态**：`accepted`（Phase 1 已于 `feat/local-skill-editing-and-baselines` 分支合入 `main`，Phase 2 三方合并流已在 `[Fork-019]` 落地，依据 [codewiki/specs/local-skill-editing-and-three-way-merge.md](./specs/local-skill-editing-and-three-way-merge.md)）
 - **背景**：此前应用对上游安装技能仅支持只读浏览与整目录替换式更新，用户无法在应用内编辑技能或管理辅助文件，且自动更新/批量更新/CLI 更新无法识别本地微调，存在静默覆盖风险；同时直接修改库内文件缺少相对上游版本的基线追踪与逐块（Hunk）还原能力。
 - **决策**：
   1. **纯本机双版本快照（`core/baseline.rs`）与零协议破坏（`[Fork-009]`）**：
@@ -293,3 +293,19 @@
      - 新增授权按需组合 `@codemirror/{state,view,commands,language,search,lang-markdown,merge}`（Rust 后端零新增 crate）；`src/index.css` 语义 CSS 变量适配亮/暗模式并通过 `check-ui-spec.mjs`；
      - `DetailSheet` 新增 `fullWidth` 支撑编辑器全宽及 `SkillCodeEditor`（源码 / 150ms 防抖左编右预览、未保存离开拦截、`app-files-changed` 自动刷新与外部修改冲突条）与 `SkillLocalDiffEditor`（Unified / Split 一键切换、词级高亮、单 Hunk 还原、就地保存、单文件及全量还原）；`MySkills` 增加卡片 `已微调` 徽章、条件筛选芯片及批量跳过提示。
 - **影响文件**：`package.json`、`package-lock.json`、`src/{index.css,lib/tauri.ts,context/{ThemeContext,AppContext}.tsx,hooks/useSkillDetailActions.tsx,components/{DetailSheet,ConfirmDialog,SkillCodeEditor,SkillLocalDiffEditor,SkillDetailPanel}.tsx,views/{MySkills,PresetDetail,WorkspaceView}.tsx,i18n/{en,zh}.json}`、`src-tauri/src/{core/{mod,baseline,skill_editor,skill_metadata,skill_store,skill_auto_updater}.rs,commands/skills.rs,bin/skills-master-cli.rs,lib.rs}`、`skills/manage-skills/SKILL.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-019] 2026-12-17 — `git`/`skillssh` 技能上游三方合并引擎与 Merge Review 交互（Phase 2 已落地）
+
+- **状态**：`accepted`（Phase 2 已于 `feat/three-way-skill-merge` 分支落地，完整关闭 [codewiki/specs/local-skill-editing-and-three-way-merge.md](./specs/local-skill-editing-and-three-way-merge.md)）
+- **背景**：Phase 1 建立本机 `Baseline` 与编辑防覆盖守卫后，已微调的 `git`/`skillssh` 技能在收到上游更新时仍只能整体覆盖，缺少对照共同祖先 `Baseline` 自动合并无冲突修改以及按块处理真正冲突的能力。
+- **决策**：
+  1. **零新增 Rust crate 的文件级三方合并引擎（`src-tauri/src/core/skill_merge.rs`）**：
+     - 核实 `git2 0.19` 未暴露独立 `merge_file` 自由函数后，组合纯内存 `git2::Patch::from_buffers` 与系统 `git_command()`（`git merge-file --diff3 -p`）实现跨平台 EOL 归一 diff3 合并；
+     - 支持 8 类文件状态矩阵（`upstream_only`、`local_only`、`local_added`、`upstream_deleted`、`auto_merged`、`text_conflict`、`modify_delete_conflict`、`binary_conflict`），在内存会话 `MERGE_SESSIONS` 中维护 `plan_token`、`local_hash` 与隔离临时目录 `std::env::temp_dir()/skills-master-merge-*`（附 `cancel_skill_update_merge` 清理与 `lib.rs` 启动后台清扫 `cleanup_stale_merge_temp_dirs`）；
+     - 提交时在 `RepoLock` 内校验 `MERGE_PLAN_STALE`、`MERGE_CONFLICTS_UNRESOLVED` 与冲突标记守卫，绝不向工作区写入 `<<<<<<<`；保真原文件 `CRLF`/`LF` 换行符并在 `staged_path_for` 构建后调用 `swap_skill_directory` 原子替换，随后将 `baselines/<skill_id>/` 推进至最新 `Upstream`，同步更新 SQLite、`.skills-manager/` 与 `copy` 模式部署目标。
+  2. **Merge Review 交互与入口整合（`SkillMergeReview.tsx` & `SkillDetailPanel.tsx`）**：
+     - `SkillDetailPanel.tsx` 与 `useSkillDetailActions.tsx`（含 `MySkills`、`PresetDetail`、`WorkspaceView` 卡片菜单）在触发存在 `Baseline` 的已微调 `git`/`skillssh` 技能更新时直接切入全宽 `SkillMergeReview`；`local`/`import` 或无基线技能保留二次确认覆盖守卫；
+     - `SkillMergeReview` 提供分组文件树（冲突 / 可自动合并 / 本地新增改动 / 默认折叠的上游更新）、`0 冲突可直接应用`提示、Unified（默认）/ Split 视图切换、Hunk 级「保留本地 / 采用上游 / 两者保留」、Modify/Delete 与 Binary 二选一决策卡，以及单文件内嵌 `SkillCodeEditor` 手动编辑与关闭/取消即删清理。
+- **影响文件**：`src/{lib/tauri.ts,i18n/{en,zh}.json},hooks/useSkillDetailActions.tsx,components/{SkillMergeReview,SkillMergeReview.test,SkillDetailPanel,SkillDetailPanel.test}.tsx,views/{MySkills,PresetDetail,WorkspaceView}.tsx}`、`src-tauri/src/{core/{mod,skill_editor,skill_merge}.rs,commands/skills.rs,lib.rs}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
