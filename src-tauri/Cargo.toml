@@ -1,6 +1,6 @@
 [package]
 name = "skills-master"
-version = "0.1.1"
+version = "0.1.2"
 description = "Skills Master - AI Agent Skills Central Manager"
 authors = ["tianliang"]
 license = "MIT"

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > Releases prior to `0.1.0` belong to the upstream [Skills Manager](https://github.com/xingkongliang/skills-manager) project (forked at [`v1.45.0`](https://github.com/xingkongliang/skills-manager/blob/v1.45.0/CHANGELOG.md)).
 
+## [0.1.2] - 2026-12-17
+
+### Release Overview
+- Patch release upgrading the Windows NSIS installer (`*-setup.exe`) to dual-scope (`both`) mode with UAC elevation and automatic English / Simplified Chinese wizard localization, enabling in-app updates for machine-wide (`Program Files`) installations.
+
+### User-facing
+- **Windows NSIS per-user / all-users install & elevation** — `*-setup.exe` now uses `installMode: "both"`, letting you choose between "Only for me" (`%LOCALAPPDATA%\skills-master`, `HKCU`) and "Anyone who uses this computer" (`C:\Program Files\skills-master`, `HKLM`), customize the install directory, and trigger UAC elevation for both fresh installs and in-app passive updates (fixing `Error opening file for writing` when updating a `Program Files` install).
+- **Simplified Chinese & English installer wizard** — Bundles built-in `English` and `SimpChinese` NSIS wizard languages without adding a pre-launch language-picker popup; Simplified Chinese Windows displays the Chinese wizard automatically and other locales fall back to English.
+- **Upgrade note for existing `currentUser` (`HKCU`) installs** — Users switching from `v0.1.0`/`v0.1.1` (`HKCU`) to an all-users (`HKLM`) installation should uninstall the previous version first to avoid duplicate entries in Windows Apps & Features.
+
+### Developer & Governance
+- Configured `bundle.windows.nsis` (`installMode: "both"`, `languages: ["English", "SimpChinese"]`) in `src-tauri/tauri.conf.json` while keeping `bundle.targets: "all"`, `latest.json` dual-format tracking (`windows-x86_64-nsis` / `windows-x86_64-msi`), and Windows updater `passive` mode unchanged (`[Fork-015]`).
+- Recorded `[Fork-015]` and its specification (`codewiki/specs/windows-nsis-install-mode-both.md`) in `codewiki/fork-decisions.md`; SQLite `LATEST_VERSION = 9`, metadata `SCHEMA_VERSION = 1`, and `MERGE_PROTOCOL_VERSION = 2` remain unchanged.
+
 ## [0.1.1] - 2026-12-16
 
 ### Release Overview
