@@ -23,6 +23,7 @@ interface Options {
   refreshPresets?: () => Promise<void>;
   onAfterTagChange?: () => Promise<void> | void;
   onAfterSkillDelete?: (skill: ManagedSkill) => Promise<void> | void;
+  onOpenMergeReview?: (skill: ManagedSkill) => void;
 }
 
 export function canRefreshSkill(skill: ManagedSkill): boolean {
@@ -45,6 +46,7 @@ export function useSkillDetailActions({
   refreshPresets,
   onAfterTagChange,
   onAfterSkillDelete,
+  onOpenMergeReview,
 }: Options) {
   const { t } = useTranslation();
   const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
@@ -100,6 +102,14 @@ export function useSkillDetailActions({
   const handleRefreshSkill = useCallback(
     async (skill: ManagedSkill, approvedRemovals?: string, bypassCustomizedGuard = false) => {
       if (!approvedRemovals && !bypassCustomizedGuard && skill.customized) {
+        if (
+          onOpenMergeReview &&
+          skill.has_baseline &&
+          (skill.source_type === "git" || skill.source_type === "skillssh")
+        ) {
+          onOpenMergeReview(skill);
+          return;
+        }
         setCustomizedUpdateConfirm(skill);
         return;
       }
@@ -142,7 +152,7 @@ export function useSkillDetailActions({
         setUpdatingSkillId(null);
       }
     },
-    [refreshManagedSkills, t]
+    [onOpenMergeReview, refreshManagedSkills, t]
   );
 
   const handleRelinkSource = useCallback(

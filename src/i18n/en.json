@@ -584,6 +584,72 @@
       "fileReverted": "Reverted {{path}} to baseline",
       "skillReverted": "Reset skill to baseline",
       "noChanges": "No local changes against baseline"
+    },
+    "mergeReview": {
+      "title": "Merge Review",
+      "subtitle": "Review and resolve upstream changes against your local edits",
+      "preparing": "Preparing three-way merge review...",
+      "retry": "Retry",
+      "cancel": "Cancel",
+      "applyUpdate": "Apply Update",
+      "applying": "Applying...",
+      "applied": "Updated {{name}} cleanly",
+      "staleError": "Local files changed while preparing the merge. Reloading merge plan...",
+      "sourceGone": "This skill directory no longer exists upstream.",
+      "zeroConflictsBanner": "0 conflicts — all changes were cleanly merged and ready to apply.",
+      "allResolvedBanner": "All conflicts resolved. Ready to apply update.",
+      "unresolvedBanner": "{{count}} conflict(s) remaining before updating.",
+      "remainingConflicts": "{{count}} unresolved",
+      "readyToApply": "Ready to apply",
+      "unified": "Unified",
+      "split": "Split",
+      "editManually": "Edit manually",
+      "doneEditing": "Done editing",
+      "unresolvedMarkersWarning": "Remove all conflict markers (<<<<<<< / ======= / >>>>>>>) before finishing manual edit.",
+      "resolvedBadge": "Resolved",
+      "unresolvedBadge": "Needs resolution",
+      "autoKeptBadge": "Auto kept",
+      "groups": {
+        "conflicts": "Conflicts",
+        "autoMerged": "Auto Merged",
+        "local": "Local Changes",
+        "upstream": "Upstream Updates"
+      },
+      "kinds": {
+        "text_conflict": "Text conflict",
+        "modify_delete_conflict": "Modify / Delete conflict",
+        "binary_conflict": "Binary conflict",
+        "auto_merged": "Auto merged",
+        "local_only": "Local edit",
+        "local_added": "Local added",
+        "upstream_only": "Upstream update",
+        "upstream_deleted": "Upstream deleted"
+      },
+      "hunkActions": {
+        "keepLocal": "Keep Local",
+        "useUpstream": "Use Upstream",
+        "keepBoth": "Keep Both"
+      },
+      "modifyDelete": {
+        "upstreamDeletedTitle": "Upstream deleted this file while you edited it",
+        "localDeletedTitle": "You deleted this file while upstream updated it",
+        "keepLocal": "Keep local changes",
+        "acceptDelete": "Accept deletion",
+        "useUpstream": "Restore upstream file"
+      },
+      "binaryConflict": {
+        "title": "Binary or oversized file changed on both sides",
+        "description": "Automatic line merge is unavailable for binary or >1 MB files. Choose which version to keep.",
+        "keepLocal": "Keep local file",
+        "useUpstream": "Use upstream file"
+      },
+      "panes": {
+        "base": "Base",
+        "local": "Local (Yours)",
+        "upstream": "Upstream (Incoming)",
+        "deletedFile": "File deleted on this side",
+        "binaryFile": "Binary or >1 MB file"
+      }
     }
   },
   "install": {

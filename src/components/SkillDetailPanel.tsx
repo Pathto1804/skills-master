@@ -73,6 +73,7 @@ import { SkillSourceDiffViewer } from "./SkillSourceDiffViewer";
 import { DocumentDiffViewer } from "./DocumentDiffViewer";
 import { SkillCodeEditor } from "./SkillCodeEditor";
 import { SkillLocalDiffEditor } from "./SkillLocalDiffEditor";
+import { SkillMergeReview } from "./SkillMergeReview";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DetailSheet } from "./DetailSheet";
 import { SkillMarkdown } from "./SkillMarkdown";
@@ -153,6 +154,10 @@ interface Props {
   /** Resolves true once the tag is added. */
   onAddTag?: (tag: string) => Promise<boolean>;
   onRemoveTag?: (tag: string) => void;
+  /** Opens the panel directly in three-way Merge Review mode when true. */
+  initialMergeReview?: boolean;
+  /** Called when leaving Merge Review back to normal detail view. */
+  onMergeReviewClosed?: () => void;
 }
 
 export function SkillDetailPanel(props: Props) {
@@ -184,6 +189,8 @@ function SkillDetailPanelContent({
   allTags,
   onAddTag,
   onRemoveTag,
+  initialMergeReview,
+  onMergeReviewClosed,
 }: Props & { skill: ManagedSkill }) {
   const { t, i18n } = useTranslation();
   const app = useOptionalApp();
@@ -227,6 +234,13 @@ function SkillDetailPanelContent({
   const [creatingFile, setCreatingFile] = useState(false);
   const [fileToDelete, setFileToDelete] = useState<string | null>(null);
   const [updateCustomizedOpen, setUpdateCustomizedOpen] = useState(false);
+  const [mergeReviewActive, setMergeReviewActive] = useState(Boolean(initialMergeReview));
+
+  useEffect(() => {
+    if (initialMergeReview) {
+      setMergeReviewActive(true);
+    }
+  }, [initialMergeReview]);
   const localRequestIdRef = useRef(0);
   const sourceRequestedRef = useRef<string | null>(null);
   const diffRequestedRef = useRef<string | null>(null);
@@ -737,9 +751,18 @@ function SkillDetailPanelContent({
         : skill.update_status === "error"
           ? t("mySkills.updateStatus.error")
           : null;
+  const canThreeWayMerge =
+    skill.customized &&
+    skill.has_baseline &&
+    (skill.source_type === "git" || skill.source_type === "skillssh");
   const showUpdatePill = skill.update_status === "update_available" && !!canRefresh && !!onRefresh;
   const handleTriggerUpdate = () => {
     if (!onRefresh) return;
+    if (canThreeWayMerge) {
+      setEditingFile(null);
+      setMergeReviewActive(true);
+      return;
+    }
     if (skill.customized) {
       setUpdateCustomizedOpen(true);
     } else {
@@ -1056,11 +1079,24 @@ function SkillDetailPanelContent({
         description={skill.description}
         meta={meta}
         actions={actions}
-        aside={editingFile ? undefined : aside}
-        fullWidth={Boolean(editingFile) || contentTab === "local_diff"}
+        aside={editingFile || mergeReviewActive ? undefined : aside}
+        fullWidth={Boolean(editingFile) || mergeReviewActive || contentTab === "local_diff"}
         onClose={handleCloseSheet}
       >
-        {editingFile ? (
+        {mergeReviewActive ? (
+          <SkillMergeReview
+            skill={skill}
+            onClose={() => {
+              setMergeReviewActive(false);
+              onMergeReviewClosed?.();
+            }}
+            onApplied={async () => {
+              setMergeReviewActive(false);
+              onMergeReviewClosed?.();
+              await app?.refreshManagedSkills();
+            }}
+          />
+        ) : editingFile ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">

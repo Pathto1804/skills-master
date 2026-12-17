@@ -67,6 +67,9 @@ vi.mock("../lib/tauri", () => ({
     truncated: false,
   })),
   resetSkillToBaseline: vi.fn(async () => skill),
+  prepareSkillUpdateMerge: vi.fn(() => new Promise(() => {})),
+  cancelSkillUpdateMerge: vi.fn(async () => {}),
+  applySkillUpdateMerge: vi.fn(),
   revealSkillFolder: vi.fn(() => Promise.resolve()),
   syncSkillToTool: vi.fn(async () => {}),
   unsyncSkillFromTool: vi.fn(async () => {}),
@@ -121,6 +124,22 @@ vi.mock("./SkillCodeEditor", () => ({
 vi.mock("./SkillLocalDiffEditor", () => ({
   SkillLocalDiffEditor: ({ skill }: { skill: ManagedSkill }) => (
     <div data-testid="mock-local-diff-editor">{skill.id}</div>
+  ),
+}));
+vi.mock("./SkillMergeReview", () => ({
+  SkillMergeReview: ({
+    skill,
+    onClose,
+  }: {
+    skill: ManagedSkill;
+    onClose: () => void;
+  }) => (
+    <div data-testid="mock-merge-review">
+      <span>{skill.id}</span>
+      <button type="button" data-testid="mock-merge-close" onClick={onClose}>
+        close
+      </button>
+    </div>
   ),
 }));
 vi.mock("./DocumentDiffViewer", () => ({
@@ -686,5 +705,38 @@ describe("SkillDetailPanel local editing, my changes, and guards", () => {
     );
     await act(async () => viewChangesBtn!.click());
     expect(document.body.querySelector("[data-testid=mock-local-diff-editor]")).not.toBeNull();
+  });
+
+  it("enters SkillMergeReview directly when clicking Update on a customized git skill with baseline", async () => {
+    const onRefresh = vi.fn();
+    await act(async () =>
+      root.render(
+        <SkillDetailPanel
+          skill={{
+            ...gitSkill,
+            update_status: "update_available",
+            customized: true,
+            has_baseline: true,
+          }}
+          onClose={() => {}}
+          tools={tools}
+          presets={presets}
+          canRefresh
+          onRefresh={onRefresh}
+        />
+      )
+    );
+
+    const updateBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.updateActions.update")
+    );
+    await act(async () => updateBtn!.click());
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[data-testid=mock-merge-review]")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("mySkills.updateActions.customizedUpdateTitle");
+
+    const closeBtn = document.body.querySelector<HTMLButtonElement>("[data-testid=mock-merge-close]")!;
+    await act(async () => closeBtn.click());
+    expect(document.body.querySelector("[data-testid=mock-merge-review]")).toBeNull();
   });
 });

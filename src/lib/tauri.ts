@@ -119,6 +119,64 @@ export interface LocalDiff {
   truncated: boolean;
 }
 
+export type MergeFileKind =
+  | "upstream_only"
+  | "local_only"
+  | "local_added"
+  | "upstream_deleted"
+  | "auto_merged"
+  | "text_conflict"
+  | "modify_delete_conflict"
+  | "binary_conflict";
+
+export type MergeHunkKind = "context" | "local_only" | "upstream_only" | "conflict";
+
+export interface MergeHunk {
+  id: string;
+  kind: MergeHunkKind;
+  base_lines: string[];
+  local_lines: string[];
+  upstream_lines: string[];
+  merged_lines: string[];
+}
+
+export interface MergeFileEntry {
+  relative_path: string;
+  kind: MergeFileKind;
+  hunks: MergeHunk[];
+  local_text: string | null;
+  upstream_text: string | null;
+  merged_text: string | null;
+  default_resolution: string | null;
+  is_binary: boolean;
+  base_exists: boolean;
+  local_exists: boolean;
+  upstream_exists: boolean;
+  has_trailing_newline: boolean;
+}
+
+export interface MergePlan {
+  plan_token: string;
+  skill_id: string;
+  skill_name: string;
+  upstream_revision: string;
+  conflict_count: number;
+  files: MergeFileEntry[];
+}
+
+export type FileResolutionAction = "keep_local" | "use_upstream" | "delete" | "custom_text";
+
+export interface FileResolutionInput {
+  relative_path: string;
+  action: FileResolutionAction;
+  custom_text: string | null;
+}
+
+export interface ApplyMergeResult {
+  skill: ManagedSkill;
+  applied_files: number;
+}
+
 export type SkillSourceDiffStatus = "added" | "removed" | "modified";
 export type SkillSourceDiffContentKind =
   | "text"
@@ -353,6 +411,23 @@ export const resetSkillToBaseline = (skillId: string, relativePath?: string | nu
   invoke<ManagedSkill>("reset_skill_to_baseline", {
     skillId,
     relativePath: relativePath ?? null,
+  });
+
+export const prepareSkillUpdateMerge = (skillId: string) =>
+  invoke<MergePlan>("prepare_skill_update_merge", { skillId });
+
+export const cancelSkillUpdateMerge = (planToken: string) =>
+  invoke<void>("cancel_skill_update_merge", { planToken });
+
+export const applySkillUpdateMerge = (
+  skillId: string,
+  planToken: string,
+  resolutions: FileResolutionInput[]
+) =>
+  invoke<ApplyMergeResult>("apply_skill_update_merge", {
+    skillId,
+    planToken,
+    resolutions,
   });
 
 export const revealSkillFolder = (skillId: string) =>
