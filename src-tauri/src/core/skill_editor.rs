@@ -49,7 +49,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-fn detect_line_ending(text: &str) -> LineEnding {
+pub(crate) fn detect_line_ending(text: &str) -> LineEnding {
     if text.contains("\r\n") {
         LineEnding::Crlf
     } else {
@@ -57,11 +57,11 @@ fn detect_line_ending(text: &str) -> LineEnding {
     }
 }
 
-fn normalize_to_lf(text: &str) -> String {
+pub(crate) fn normalize_to_lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-fn apply_line_ending(text: &str, ending: LineEnding) -> String {
+pub(crate) fn apply_line_ending(text: &str, ending: LineEnding) -> String {
     let lf = normalize_to_lf(text);
     match ending {
         LineEnding::Lf => lf,
@@ -69,11 +69,11 @@ fn apply_line_ending(text: &str, ending: LineEnding) -> String {
     }
 }
 
-fn is_root_skill_marker(relative_path: &str) -> bool {
+pub(crate) fn is_root_skill_marker(relative_path: &str) -> bool {
     !relative_path.contains('/') && relative_path.eq_ignore_ascii_case("SKILL.md")
 }
 
-fn validate_create_relative_path(relative_path: &str) -> Result<(), AppError> {
+pub(crate) fn validate_create_relative_path(relative_path: &str) -> Result<(), AppError> {
     if relative_path.is_empty()
         || relative_path.contains(['\\', '\0'])
         || relative_path.starts_with('/')
@@ -96,7 +96,7 @@ fn validate_create_relative_path(relative_path: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn atomic_write_file(
+pub(crate) fn atomic_write_file(
     target: &Path,
     bytes: &[u8],
     #[cfg(unix)] preserve_perms: Option<fs::Permissions>,
