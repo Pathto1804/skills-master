@@ -148,6 +148,7 @@ export function MySkills() {
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState("");
+  const [mergeReviewSkillId, setMergeReviewSkillId] = useState<string | null>(null);
 
   const {
     checkingSkillId,
@@ -175,6 +176,10 @@ export function MySkills() {
     closeSkillDetail,
     refreshManagedSkills,
     refreshPresets,
+    onOpenMergeReview: (skill) => {
+      setMergeReviewSkillId(skill.id);
+      openSkillDetailById(skill.id);
+    },
   });
 
   const presetById = useMemo(
@@ -1715,7 +1720,12 @@ export function MySkills() {
       <SkillDetailPanel
         key={selectedSkill?.id ?? "skill-detail-empty"}
         skill={selectedSkill}
-        onClose={closeSkillDetail}
+        onClose={() => {
+          setMergeReviewSkillId(null);
+          closeSkillDetail();
+        }}
+        initialMergeReview={Boolean(selectedSkill && mergeReviewSkillId === selectedSkill.id)}
+        onMergeReviewClosed={() => setMergeReviewSkillId(null)}
         tools={tools}
         presets={presets}
         projects={projects}

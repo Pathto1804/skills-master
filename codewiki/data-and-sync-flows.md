@@ -64,6 +64,9 @@
   - 安装、更新、本地重导入或重链成功时原子写入 `<base_dir>/baselines/<skill_id>/` 与 `<skill_id>.hash`（`{ exact_hash, eol_hash }`），删除技能时清理；存量/无基线技能首次在应用内编辑/新建/删除文件前自动将当前目录锚定为 `Baseline`；`baselines/` 独立于 `skills/` 与 `skills/.git`，随 `central_repo` 搬迁自动跟随，零 SQLite/元数据协议变更。
   - `Customized` 状态为纯派生计算（内存 stamp 哈希缓存 + `hash_directory_eol_insensitive` 决胜消除 CRLF/LF 误报）；`local_source_status` 存在基线时改为拿基线对比本地源目录，避免本地微调误报上游更新。
   - 后台 `skill_auto_updater`、批量更新 `batch_update_skills`（汇总于 `skipped_customized`）与 CLI `skills update`（未传 `--force`）对已微调技能自动跳过保护；应用内写盘、创建/删除辅助文件及还原基线均在 `RepoLock` 内完成，校验 `SKILL.md` Frontmatter 合法性、激活 `file_watcher::mute_self_writes`、更新 `content_hash` / `.skills-manager/` 并触发 `resync_copy_targets`。
+- **上游三方合并流（`core/skill_merge.rs`）**：
+  - 对存在 `Baseline` 的已微调 `git` / `skillssh` 技能，手动更新进入 **Merge Review**：`prepare_skill_update_merge` 将最新上游提取到隔离临时目录 `<temp_dir>/skills-master-merge-<uuid>`（启动后台清扫过期残留目录），结合 `git2::Patch` 与 `git merge-file --diff3 -p` 对 `Base / Local / Upstream` 按 8 类矩阵分类（`upstream_only`、`local_only`、`local_added`、`upstream_deleted`、`auto_merged`、`text_conflict`、`modify_delete_conflict`、`binary_conflict`）并绑定 `plan_token` + `local_hash` + `upstream_revision`。
+  - 全部冲突决议在内存态维护，绝不向工作区写入 `<<<<<<<` 冲突标记；`apply_skill_update_merge` 在 `RepoLock` 内校验 `MERGE_PLAN_STALE` 与全部冲突已解决，保真原文件 `CRLF`/`LF` 换行符并在同级 `staged_path_for` 组装后原子调用 `swap_skill_directory`，随后将 `<base_dir>/baselines/<skill_id>/` 推进至最新 `Upstream`、更新 SQLite 与 `.skills-manager/` 并触发 `resync_copy_targets`。
 
 ## 6. 从旧版 `Skills Manager` 非破坏性迁移流（`legacy_migration.rs`）
 

@@ -89,6 +89,7 @@ export function PresetDetail() {
   const [removingSkillId, setRemovingSkillId] = useState<string | null>(null);
   const [togglingTarget, setTogglingTarget] = useState<{ skillId: string; tool: string } | null>(null);
   const [allTags, setAllTags] = useState<string[]>([]);
+  const [mergeReviewSkillId, setMergeReviewSkillId] = useState<string | null>(null);
 
   const {
     checkingSkillId,
@@ -115,6 +116,10 @@ export function PresetDetail() {
     closeSkillDetail,
     refreshManagedSkills,
     refreshPresets,
+    onOpenMergeReview: (skill) => {
+      setMergeReviewSkillId(skill.id);
+      openSkillDetailById(skill.id);
+    },
   });
 
   const preset = useMemo(
@@ -725,7 +730,12 @@ export function PresetDetail() {
       <SkillDetailPanel
         key={selectedSkill?.id ?? "skill-detail-empty"}
         skill={selectedSkill}
-        onClose={closeSkillDetail}
+        onClose={() => {
+          setMergeReviewSkillId(null);
+          closeSkillDetail();
+        }}
+        initialMergeReview={Boolean(selectedSkill && mergeReviewSkillId === selectedSkill.id)}
+        onMergeReviewClosed={() => setMergeReviewSkillId(null)}
         tools={tools}
         presets={presets}
         projects={projects}

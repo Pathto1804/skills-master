@@ -235,6 +235,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
   const [viewMode, setViewMode] = useSkillViewMode();
   const [search, setSearch] = useState("");
   const [tagFilters, setTagFilters] = useState<Set<string>>(new Set());
+  const [mergeReviewSkillId, setMergeReviewSkillId] = useState<string | null>(null);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [removingLocalSkillId, setRemovingLocalSkillId] = useState<string | null>(null);
   const [localSkills, setLocalSkills] = useState<ProjectSkill[]>([]);
@@ -405,6 +406,15 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
     refreshPresets,
     onAfterTagChange: loadLocalSkills,
     onAfterSkillDelete: loadLocalSkills,
+    onOpenMergeReview: (skill) => {
+      const localMatch = localSkills.find((ls) => ls.center_skill_id === skill.id);
+      if (localMatch) {
+        setMergeReviewSkillId(skill.id);
+        setDetailTarget({ skillId: skill.id, localRelativePath: localMatch.relative_path });
+      } else {
+        setMergeReviewSkillId(null);
+      }
+    },
   });
 
   const agentSkills = useMemo(
@@ -1183,7 +1193,12 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       <SkillDetailPanel
         key={selectedManagedSkill?.id ?? "workspace-skill-detail-empty"}
         skill={selectedManagedSkill}
-        onClose={() => setDetailTarget(null)}
+        onClose={() => {
+          setMergeReviewSkillId(null);
+          setDetailTarget(null);
+        }}
+        initialMergeReview={Boolean(selectedManagedSkill && mergeReviewSkillId === selectedManagedSkill.id)}
+        onMergeReviewClosed={() => setMergeReviewSkillId(null)}
         tools={tools}
         presets={presets}
         projects={projects}

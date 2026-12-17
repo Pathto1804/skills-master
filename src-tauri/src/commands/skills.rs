@@ -782,6 +782,52 @@ pub async fn reset_skill_to_baseline(
     .await?
 }
 
+#[tauri::command]
+pub async fn prepare_skill_update_merge(
+    skill_id: String,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::skill_merge::MergePlanDto, AppError> {
+    let store = store.inner().clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    tauri::async_runtime::spawn_blocking(move || {
+        let proxy_config = store.proxy_config();
+        crate::core::skill_merge::prepare_skill_update_merge(
+            &store,
+            &skill_id,
+            &proxy_config,
+            Some(&cancel),
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn cancel_skill_update_merge(plan_token: String) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_merge::cancel_skill_update_merge(&plan_token)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn apply_skill_update_merge(
+    skill_id: String,
+    plan_token: String,
+    resolutions: Vec<crate::core::skill_merge::FileResolutionInput>,
+    store: State<'_, Arc<SkillStore>>,
+) -> Result<crate::core::skill_merge::ApplyMergeResultDto, AppError> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::skill_merge::apply_skill_update_merge(
+            &store,
+            &skill_id,
+            &plan_token,
+            resolutions,
+        )
+    })
+    .await?
+}
+
 /// Files larger than this are flagged but not sent to the frontend — the
 /// line diff is O(n²), so previewing a huge file would hang the UI.
 const MAX_DIFF_FILE_BYTES: usize = 256 * 1024;
@@ -2824,7 +2870,7 @@ pub fn update_git_skill_internal(
 /// Read Git modes rather than filesystem types: Windows may materialize a
 /// 120000 entry as an ordinary file. Locator lookup can follow a moved skill,
 /// so a link on one of its candidate paths keeps this a retryable error.
-fn upstream_absence_is_certain(repo_dir: &Path, source: &GitSkillSource, err: &AppError) -> bool {
+pub(crate) fn upstream_absence_is_certain(repo_dir: &Path, source: &GitSkillSource, err: &AppError) -> bool {
     use crate::core::error::ErrorKind;
     if !matches!(err.kind, ErrorKind::NotFound | ErrorKind::Git) {
         return false;

@@ -998,6 +998,7 @@ pub fn run() {
                     &store_for_merge_recovery,
                     &core::central_repo::skills_dir(),
                 );
+                core::skill_merge::cleanup_stale_merge_temp_dirs();
             });
 
             // Automatic backup (§3.4): debounced commit+push after central-repo
@@ -1084,6 +1085,9 @@ pub fn run() {
             commands::skills::open_skill_file_externally,
             commands::skills::get_skill_local_diff,
             commands::skills::reset_skill_to_baseline,
+            commands::skills::prepare_skill_update_merge,
+            commands::skills::cancel_skill_update_merge,
+            commands::skills::apply_skill_update_merge,
             commands::skills::reveal_skill_folder,
             commands::skills::delete_managed_skill,
             commands::skills::delete_managed_skills,
