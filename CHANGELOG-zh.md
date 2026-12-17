@@ -7,6 +7,20 @@
 
 > `0.1.0` 之前的版本属于上游 [Skills Manager](https://github.com/xingkongliang/skills-manager) 项目（基于 [`v1.45.0`](https://github.com/xingkongliang/skills-manager/blob/v1.45.0/CHANGELOG-zh.md) 分叉）。
 
+## [0.1.2] - 2026-12-17
+
+### 发布概览
+- 补丁版本：升级 Windows NSIS 安装程序（`*-setup.exe`）为单用户 / 全用户双模式并启用 UAC 提权与简体中文/英文自动向导，同时修复安装至 `Program Files` 后端内自动更新因未提权导致的写入失败问题。
+
+### 用户可见更新
+- **Windows NSIS 单用户 / 全用户切换与提权更新** — `*-setup.exe` 启用 `installMode: "both"`，安装向导支持自由选择「仅为当前用户安装」（`%LOCALAPPDATA%\skills-master`、`HKCU`）或「为此电脑所有用户安装」（`C:\Program Files\skills-master`、`HKLM`）及自定义安装目录；全新安装与端内 `passive` 自动更新均会弹出 UAC 提权，解决全用户安装至 `Program Files` 后更新报 `Error opening file for writing` 的问题。
+- **简体中文与英文安装向导** — 内置 `English` 与 `SimpChinese` 安装向导语言且不弹额外语言选择框，简体中文 Windows 自动显示简体中文向导，英文及其他系统语言自动兜底英文。
+- **旧版单用户（`HKCU`）迁移提醒** — 若此前已通过 `v0.1.0`/`v0.1.1`（`HKCU`）安装并希望改为「为此电脑所有用户（`HKLM`）」安装，建议先卸载旧版再运行新版 `*-setup.exe`，避免 Windows 应用列表中出现两份并存条目。
+
+### 开发者与治理更新
+- 在 `src-tauri/tauri.conf.json` 的 `bundle.windows.nsis` 配置 `installMode: "both"` 与 `languages: ["English", "SimpChinese"]`，保持 `bundle.targets: "all"`、`latest.json` 双格式隔离（`windows-x86_64-nsis` / `windows-x86_64-msi`）及 Windows 更新器 `passive` 模式不变（`[Fork-015]`）。
+- 已在 `codewiki/fork-decisions.md` 记录 `[Fork-015]` 及关联规格文档（`codewiki/specs/windows-nsis-install-mode-both.md`）；SQLite `LATEST_VERSION = 9`、元数据 `SCHEMA_VERSION = 1` 与 `MERGE_PROTOCOL_VERSION = 2` 保持不变。
+
 ## [0.1.1] - 2026-12-16
 
 ### 发布概览
