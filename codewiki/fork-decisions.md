@@ -227,3 +227,29 @@
   - **旧版 `HKCU` → `HKLM` 切换提醒**：已通过 `v0.1.0`/`v0.1.1`（`currentUser` / `HKCU`）安装的用户，若希望改为「所有用户（`HKLM`）」安装，应先卸载旧版再运行新版 `*-setup.exe`，避免 Windows 应用列表与开始菜单中出现两份并存条目；若继续选择「仅为当前用户」或通过端内自动更新，则会直接覆盖原 `HKCU` 安装。
 - **回滚方式**：如需恢复零 UAC 无感自动更新，仅需移除 `src-tauri/tauri.conf.json` 中的 `bundle.windows.nsis.installMode`（回归默认 `currentUser`），零数据迁移、零破坏性影响。
 - **影响文件**：`src-tauri/tauri.conf.json`、`codewiki/fork-decisions.md`、`codewiki/specs/windows-nsis-install-mode-both.md`。
+
+---
+
+## [Fork-016] 2026-12-16 — PR CI 与 Release 流水线提速优化（缓存修复、编译去重与 `main`-scoped 发版缓存）
+
+- **状态**：`accepted`（于 `chore/ci-and-release-speedup` 分支落地 Phase 1 + Phase 2，依据 [codewiki/specs/ci-and-release-speedup.md](./specs/ci-and-release-speedup.md)）
+- **背景与实测基线**：
+  - **PR `Test` Rust 缓存 0% 命中**：原工作流锁定 `swatinem/rust-cache@v2.9.1`，早于 Cargo V2 build-dir 布局变更（`rustc 1.100.1`），导致每次下载解压 651MB（Windows）/ 731MB（Linux）后仍全量重编 **272/272（Windows）** 与 **365/366（Linux）** 个 crate，Windows PR 耗时 `6m15s – 7m06s`（编译 `3m17s – 4m12s` + 测试 `2m09s`），Linux PR 耗时 `2m58s – 4m11s`（编译 `1m45s – 2m43s` + 测试 `25s`）。
+  - **PR `Frontend` 开销**：`1m53s`（其中 `npm ci` `57s`）。
+  - **Release 三重编译与零缓存**：`v0.1.1` 发布耗时 `17m37s（Windows）/ 9m04s（Linux）`（含 Windows `dev`-profile `cargo check` `3m39s` + 独立 CLI release `8m14s` + Tauri 重编与打包 `3m50s`），`v0.1.2` 耗时 `13m10s（Windows）/ 12m53s（Linux）`；且 `save-if: false` 叠加 `refs/tags/*` 缓存作用域隔离导致每次发版从零编译 ~500 个 release crate。
+  - **非目标平台与次要开销**：本 Fork 仅发布 Windows/Linux（`[Fork-007]`），但 `macos-tests` 随每次 `push: main` 自动触发，频繁因 macOS arm64 免费队列拥堵超时标红并与发版抢占并发；`app_lib` 仍声明移动端 `staticlib`/`cdylib`；Windows Runner 缺少 Defender 目录排除。
+- **决策（Phase 1 + Phase 2，零外部服务/零新增密钥/零破坏现有链路）**：
+  1. **统一升级并锁定 `swatinem/rust-cache@v2.9.2`**：`test.yml` 与 `release.yml` 全部锁定至 `v2.9.2`（提交 SHA `6323deb102c322ba6fcbdcafc7e3dddab59af2b6`），修复 Cargo V2 build-dir 缓存失效；**刻意避开 `v2.9.3`** 以规避其超过 7 天局部匹配缓存被整批误清的上游回归（`Swatinem/rust-cache#408`）。
+  2. **消除 Release 三重编译并补齐 CLI 强校验**：从 `release.yml` 移除历史遗留的 `Windows smoke check` 与前置独立 `Build CLI binary` 步骤，依托 Tauri 构建自动注入 `--features tauri/custom-protocol --bins` 在单次 Cargo release 编译中同步产出桌面端与 `skills-master-cli[.exe]`；构建后无论干跑或正式发版均执行显式 `Verify CLI binary and version` 守卫（校验存在性、可执行权限及 `--version` 包含 `package.json` 版本号），失败即阻断上传与发布。
+  3. **桌面库瘦身与 Runner 系统开销优化**：将 `src-tauri/Cargo.toml` 中 `[lib].crate-type` 从 `["staticlib", "cdylib", "rlib"]` 精简为 `["rlib"]`；Windows CI/Release Job 增加容错（`continue-on-error: true`）Windows Defender 目录排除（工作区、临时目录与 Cargo 目录）；Linux `apt-get install` 启用 `--no-install-recommends`；前端与发布工作流 `npm ci` 启用 `--prefer-offline --no-audit --no-fund`。
+  4. **收口 `macos-tests` 触发策略**：将 `test.yml` 中 `macos-tests` 调整为仅在 `workflow_dispatch` 或 PR 携带 `run-macos` 标签时运行，不再随 `push: main` 自动触发；`windows-tests` 与 `linux-tests` 继续在 `push: main` 上刷新双平台依赖缓存。
+  5. **打通 `main`-scoped 跨版本 Release 缓存（Phase 2，双入口向后兼容）**：
+     - 在 `release.yml` 新增轻量前置门禁 Job `prepare` 与可选输入 `inputs.release_tag`：
+       - **无 tag 干跑（`workflow_dispatch`, `release_tag=""`）**：执行 `npm run release:check`、双平台 `Build with Tauri (dry-run)`（不传 `GITHUB_TOKEN`/`tagName`/`releaseName`）与 CLI 版本校验，不创建 tag/Release，在 `refs/heads/main` 上保存 `shared-key: release-${{ matrix.label }}` 热缓存。
+       - **正式发版（`workflow_dispatch` on `main`, `release_tag="vX.Y.Z"`）**：`prepare` 强制校验 `github.ref == 'refs/heads/main'`、`npm run release:check -- --tag` 及 tag 尚未存在，随后以 `GITHUB_TOKEN` 在已验证 `GITHUB_SHA` 上创建并推送 annotated tag（默认 `GITHUB_TOKEN` 推送不递归触发 `on: push: tags`）；`build` 检出 `needs.prepare.outputs.sha`（`fetch-depth: 0`）并基于 `effective_tag` 提取 changelog 与计算 `PREV_TAG...CUR_TAG`、执行 `Build with Tauri (release)`、CLI 校验与上传，末尾执行 `vctip.exe` 清理并在 `refs/heads/main` 保存缓存；随后经 `verify-updater-assets` 与 `publish-release` 原子公开。
+       - **向后兼容（`push: tags: ['v*']`）**：原有本地打 tag 推送链路 100% 保持可用，`save-if: ${{ github.ref == 'refs/heads/main' }}` 为 `false`，以只读方式命中 `main` 预热缓存。
+- **风险边界与回滚方案**：
+  - 全量改动仅限于工作流 YAML、1 行 `Cargo.toml` 与文档，零 Schema/元数据/业务代码变更，任一项异常可直接 `git revert` 精确回退。
+  - 若未来 `@tauri-apps/cli` 不再默认传递 `--bins`，新增的 `Verify CLI binary and version` 守卫会在上传与公开前立即失败阻断残缺版本。
+  - 若 `workflow_dispatch` 正式发版在 `prepare` 打 tag 后的构建/验签阶段失败，`publish-release` 不会执行；需手动删除未公开 Draft 与对应未发布 tag，或修复后按 `AGENTS.md §4.8` 递增补丁号。
+- **影响文件**：`src-tauri/Cargo.toml`、`.github/workflows/{test,frontend,release}.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/ci-and-release-speedup.md`。
