@@ -45,15 +45,15 @@ jobs:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          INPUT_TAG=$(printf '%s' "${INPUT_RELEASE_TAG}" | xargs)
+          INPUT_TAG=$(printf '%s' "${INPUT_RELEASE_TAG}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            EFFECTIVE_TAG="${{ github.ref_name }}"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            EFFECTIVE_TAG="${GITHUB_REF_NAME}"
             IS_RELEASE="true"
             npm run release:check -- --tag "${EFFECTIVE_TAG}"
           elif [[ -n "${INPUT_TAG}" ]]; then
-            if [[ "${{ github.ref }}" != "refs/heads/main" ]]; then
-              echo "ERROR: Formal workflow_dispatch release must run from refs/heads/main (got ${{ github.ref }})." >&2
+            if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+              echo "ERROR: Formal workflow_dispatch release must run from refs/heads/main (got ${GITHUB_REF})." >&2
               exit 1
             fi
             npm run release:check -- --tag "${INPUT_TAG}"
@@ -158,23 +158,25 @@ jobs:
         if: needs.prepare.outputs.is_release == 'true'
         id: changelog
         shell: bash
+        env:
+          CUR_TAG: ${{ needs.prepare.outputs.effective_tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           BODY_EN=$(sed -n "/^## \[${VERSION}\]/,/^## \[/{ /^## \[${VERSION}\]/d; /^## \[/d; p; }" CHANGELOG.md | awk -f scripts/strip-empty-sections.awk)
           BODY_ZH=$(sed -n "/^## \[${VERSION}\]/,/^## \[/{ /^## \[${VERSION}\]/d; /^## \[/d; p; }" CHANGELOG-zh.md | awk -f scripts/strip-empty-sections.awk)
           # Release date: prefer the date on the CHANGELOG heading; fall back to today.
-          RELEASE_DATE=$(grep -m1 "^## \[${VERSION}\] - " CHANGELOG.md | sed -E "s/^## \[${VERSION}\] - ([0-9-]+).*/\1/")
+          RELEASE_DATE=$({ grep -m1 "^## \[${VERSION}\] - " CHANGELOG.md || true; } | sed -E "s/^## \[${VERSION}\] - ([0-9-]+).*/\1/")
           if [ -z "$RELEASE_DATE" ]; then RELEASE_DATE=$(date -u +%Y-%m-%d); fi
           # Previous Fork tag strictly older than CUR_TAG in version order.
-          CUR_TAG="${{ needs.prepare.outputs.effective_tag }}"
           PREV_TAG=$(
             (git tag --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$CUR_TAG" || true; echo "$CUR_TAG") \
               | sort -V \
               | awk -v cur="$CUR_TAG" '$0 == cur { ans = prev } { prev = $0 } END { print ans }'
           )
           if [ -n "$PREV_TAG" ]; then
-            COMPARE_URL="https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${CUR_TAG}"
+            COMPARE_URL="https://github.com/${REPO}/compare/${PREV_TAG}...${CUR_TAG}"
             RANGE_LINE="递交范围：[\`${PREV_TAG}...${CUR_TAG}\`](${COMPARE_URL})"
             RANGE_LINE_EN="Commit range: [\`${PREV_TAG}...${CUR_TAG}\`](${COMPARE_URL})"
             FULL_LINE="**完整变更**：[\`${PREV_TAG}...${CUR_TAG}\`](${COMPARE_URL})"
@@ -217,7 +219,7 @@ jobs:
             echo ""
             echo "${FULL_LINE}"
             echo ""
-            echo "Full changelog files: [English](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) | [中文](https://github.com/${{ github.repository }}/blob/main/CHANGELOG-zh.md)"
+            echo "Full changelog files: [English](https://github.com/${REPO}/blob/main/CHANGELOG.md) | [中文](https://github.com/${REPO}/blob/main/CHANGELOG-zh.md)"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -266,10 +268,11 @@ jobs:
             echo "ERROR: CLI binary at $CLI_PATH is not executable" >&2
             exit 1
           fi
-          CLI_VERSION_OUTPUT=$("$CLI_PATH" --version)
+          CLI_VERSION_OUTPUT=$("$CLI_PATH" --version | tr -d '\r')
+          EXPECTED_CLI_VERSION="skills-master-cli ${EXPECTED_VERSION}"
           echo "CLI --version output: $CLI_VERSION_OUTPUT"
-          if [[ "$CLI_VERSION_OUTPUT" != *"$EXPECTED_VERSION"* ]]; then
-            echo "ERROR: CLI --version output '$CLI_VERSION_OUTPUT' does not contain expected version '$EXPECTED_VERSION'" >&2
+          if [[ "$CLI_VERSION_OUTPUT" != "$EXPECTED_CLI_VERSION" ]]; then
+            echo "ERROR: CLI --version output '$CLI_VERSION_OUTPUT' does not match expected '$EXPECTED_CLI_VERSION'" >&2
             exit 1
           fi
 
@@ -278,6 +281,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EFFECTIVE_TAG: ${{ needs.prepare.outputs.effective_tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [[ "${{ matrix.platform }}" == "windows-latest" ]]; then
@@ -289,8 +294,8 @@ jobs:
           fi
           CLI_UPLOAD="$RUNNER_TEMP/$CLI_ASSET"
           cp "$CLI_PATH" "$CLI_UPLOAD"
-          gh release upload "${{ needs.prepare.outputs.effective_tag }}" \
-            --repo "${{ github.repository }}" \
+          gh release upload "${EFFECTIVE_TAG}" \
+            --repo "${REPO}" \
             "$CLI_UPLOAD" --clobber
 
       # vctip.exe (VC++ telemetry) lingers after cl.exe and locks files in
@@ -387,9 +392,11 @@ jobs:
       - name: Publish the verified draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EFFECTIVE_TAG: ${{ needs.prepare.outputs.effective_tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release edit "${{ needs.prepare.outputs.effective_tag }}" \
-            --repo "${{ github.repository }}" \
+          gh release edit "${EFFECTIVE_TAG}" \
+            --repo "${REPO}" \
             --draft=false
-          echo "Published ${{ needs.prepare.outputs.effective_tag }}"
+          echo "Published ${EFFECTIVE_TAG}"
