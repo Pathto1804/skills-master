@@ -130,12 +130,21 @@ vi.mock("./SkillMergeReview", () => ({
   SkillMergeReview: ({
     skill,
     onClose,
+    onApplyingChange,
   }: {
     skill: ManagedSkill;
     onClose: () => void;
+    onApplyingChange?: (applying: boolean) => void;
   }) => (
     <div data-testid="mock-merge-review">
       <span>{skill.id}</span>
+      <button
+        type="button"
+        data-testid="mock-merge-applying"
+        onClick={() => onApplyingChange?.(true)}
+      >
+        applying
+      </button>
       <button type="button" data-testid="mock-merge-close" onClick={onClose}>
         close
       </button>
@@ -738,5 +747,43 @@ describe("SkillDetailPanel local editing, my changes, and guards", () => {
     const closeBtn = document.body.querySelector<HTMLButtonElement>("[data-testid=mock-merge-close]")!;
     await act(async () => closeBtn.click());
     expect(document.body.querySelector("[data-testid=mock-merge-review]")).toBeNull();
+  });
+
+  it("locks DetailSheet close controls while a merge is applying", async () => {
+    const onClose = vi.fn();
+    const onMergeReviewClosed = vi.fn();
+    await act(async () =>
+      root.render(
+        <SkillDetailPanel
+          skill={gitSkill}
+          onClose={onClose}
+          tools={tools}
+          presets={presets}
+          projects={[]}
+          initialMergeReview
+          onMergeReviewClosed={onMergeReviewClosed}
+        />
+      )
+    );
+
+    const applyingButton =
+      document.body.querySelector<HTMLButtonElement>("[data-testid=mock-merge-applying]")!;
+    await act(async () => applyingButton.click());
+
+    const closeButton =
+      document.body.querySelector<HTMLButtonElement>("[data-testid=detail-sheet-close]")!;
+    const backdrop =
+      document.body.querySelector<HTMLDivElement>("[data-testid=detail-sheet-backdrop]")!;
+    expect(closeButton.disabled).toBe(true);
+
+    await act(async () => {
+      closeButton.click();
+      backdrop.click();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onMergeReviewClosed).not.toHaveBeenCalled();
+    expect(document.body.querySelector("[data-testid=mock-merge-review]")).not.toBeNull();
   });
 });

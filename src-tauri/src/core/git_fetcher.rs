@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStderr, Command, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1086,7 +1086,16 @@ pub fn resolve_remote_revision(
     branch: Option<&str>,
     proxy: &ProxyConfig,
 ) -> Result<String> {
-    resolve_remote_revision_with_git(url, branch, proxy)
+    resolve_remote_revision_with_git(url, branch, proxy, None)
+}
+
+pub fn resolve_remote_revision_cancellable(
+    url: &str,
+    branch: Option<&str>,
+    proxy: &ProxyConfig,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<String> {
+    resolve_remote_revision_with_git(url, branch, proxy, cancel)
 }
 
 /// Which `(revision, subpath)` pairs hold exactly the same directory at `head`.
@@ -1563,31 +1572,97 @@ fn resolve_remote_revision_with_git(
     url: &str,
     branch: Option<&str>,
     proxy: &ProxyConfig,
+    cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<String> {
     let candidates = candidate_ref_names(branch);
     let mut cmd = git_command();
     proxy::apply_git_proxy(&mut cmd, proxy);
     cmd.args(["ls-remote", url]);
     cmd.args(&candidates);
-    let output = cmd
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("Failed to query remote {}", url))?;
+    cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
+    let (status, stdout, stderr) = run_git_cancellable_capture(
+        cmd,
+        cancel,
+        Duration::from_secs(CLONE_TIMEOUT_SECS),
+    )
+    .with_context(|| format!("Failed to query remote {}", url))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         let detail = stderr.trim();
         if detail.is_empty() {
-            anyhow::bail!("git ls-remote exited with {}", output.status);
+            anyhow::bail!("git ls-remote exited with {}", status);
         } else {
-            anyhow::bail!("git ls-remote exited with {}: {}", output.status, detail);
+            anyhow::bail!("git ls-remote exited with {}: {}", status, detail);
         }
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout);
     select_remote_revision(&stdout, &candidates)
         .ok_or_else(|| anyhow::anyhow!("No remote revision found"))
+}
+
+fn run_git_cancellable_capture(
+    mut command: Command,
+    cancel: Option<&Arc<AtomicBool>>,
+    timeout: Duration,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Failed to start git")?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stream) = stdout {
+            let _ = stream.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stream) = stderr {
+            let _ = stream.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let deadline = Instant::now() + timeout;
+
+    loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
+            bail!("Operation cancelled");
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = stdout_thread.join().unwrap_or_default();
+                let stderr = stderr_thread.join().unwrap_or_default();
+                return Ok((status, stdout, stderr));
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                bail!("git timed out after {}s", CLONE_TIMEOUT_SECS);
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(error).context("Failed to wait for git");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ interface SkillMergeReviewProps {
   skill: ManagedSkill;
   onClose: () => void;
   onApplied: (updatedSkill: ManagedSkill) => Promise<void> | void;
+  onApplyingChange?: (applying: boolean) => void;
 }
 
 type DiffLayout = "unified" | "split";
@@ -225,7 +226,19 @@ const KIND_BADGE_TONE: Record<MergeFileKind, string> = {
   upstream_deleted: "bg-surface-hover text-secondary",
 };
 
-export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReviewProps) {
+function createPrepareRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "merge-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+}
+
+export function SkillMergeReview({
+  skill,
+  onClose,
+  onApplied,
+  onApplyingChange,
+}: SkillMergeReviewProps) {
   const { t } = useTranslation();
   const tRef = useRef(t);
   useEffect(() => {
@@ -248,7 +261,11 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
   });
 
   const activeTokenRef = useRef<string | null>(null);
+  const pendingRequestIdRef = useRef<string | null>(null);
   const appliedRef = useRef(false);
+  const mountedRef = useRef(false);
+  const applyingRef = useRef(false);
+  const requestGenerationRef = useRef(0);
 
   const loadPlan = useCallback(async () => {
     setLoading(true);
@@ -262,13 +279,33 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
       void cancelSkillUpdateMerge(priorToken).catch(() => {});
     }
 
+    const requestId = createPrepareRequestId();
+    const requestGeneration = ++requestGenerationRef.current;
+    pendingRequestIdRef.current = requestId;
     try {
-      const next = await prepareSkillUpdateMerge(skill.id);
+      const next = await prepareSkillUpdateMerge(skill.id, requestId);
+      if (
+        !mountedRef.current ||
+        requestGenerationRef.current !== requestGeneration ||
+        pendingRequestIdRef.current !== requestId
+      ) {
+        void cancelSkillUpdateMerge(next.plan_token, requestId).catch(() => {});
+        return;
+      }
+      pendingRequestIdRef.current = null;
       activeTokenRef.current = next.plan_token;
       setPlan(next);
       setDecisions(initialDecisionsForPlan(next));
       setSelectedPath(next.files[0]?.relative_path ?? null);
     } catch (err: unknown) {
+      if (
+        !mountedRef.current ||
+        requestGenerationRef.current !== requestGeneration ||
+        pendingRequestIdRef.current !== requestId
+      ) {
+        return;
+      }
+      pendingRequestIdRef.current = null;
       const message = getErrorMessage(err, tRef.current("common.error"));
       setError(
         message.includes("MERGE_SOURCE_GONE")
@@ -277,15 +314,29 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
       );
       setPlan(null);
     } finally {
-      setLoading(false);
+      if (
+        mountedRef.current &&
+        requestGenerationRef.current === requestGeneration
+      ) {
+        pendingRequestIdRef.current = null;
+        setLoading(false);
+      }
     }
   }, [skill.id]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void loadPlan();
     return () => {
+      mountedRef.current = false;
+      requestGenerationRef.current += 1;
+      const requestId = pendingRequestIdRef.current;
+      pendingRequestIdRef.current = null;
+      if (requestId && !applyingRef.current) {
+        void cancelSkillUpdateMerge(null, requestId).catch(() => {});
+      }
       const token = activeTokenRef.current;
-      if (token && !appliedRef.current) {
+      if (token && !appliedRef.current && !applyingRef.current) {
         activeTokenRef.current = null;
         void cancelSkillUpdateMerge(token).catch(() => {});
       }
@@ -293,6 +344,12 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
   }, [loadPlan]);
 
   const handleCancel = useCallback(() => {
+    if (applyingRef.current) return;
+    const requestId = pendingRequestIdRef.current;
+    pendingRequestIdRef.current = null;
+    if (requestId) {
+      void cancelSkillUpdateMerge(null, requestId).catch(() => {});
+    }
     const token = activeTokenRef.current;
     if (token && !appliedRef.current) {
       activeTokenRef.current = null;
@@ -379,7 +436,9 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
 
   const handleApply = async () => {
     if (!plan || unresolvedCount > 0 || applying) return;
+    applyingRef.current = true;
     setApplying(true);
+    onApplyingChange?.(true);
     try {
       const resolutions: FileResolutionInput[] = plan.files.map((file) =>
         buildResolutionInput(file, decisions[file.relative_path])
@@ -387,9 +446,11 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
       const res = await applySkillUpdateMerge(skill.id, plan.plan_token, resolutions);
       appliedRef.current = true;
       activeTokenRef.current = null;
+      if (!mountedRef.current) return;
       toast.success(t("mySkills.mergeReview.applied", { name: skill.name }));
       await onApplied(res.skill);
     } catch (err: unknown) {
+      if (!mountedRef.current) return;
       const message = getErrorMessage(err, t("common.error"));
       if (message.includes("MERGE_PLAN_STALE")) {
         toast.warning(t("mySkills.mergeReview.staleError"));
@@ -398,7 +459,11 @@ export function SkillMergeReview({ skill, onClose, onApplied }: SkillMergeReview
         toast.error(message);
       }
     } finally {
-      setApplying(false);
+      applyingRef.current = false;
+      if (mountedRef.current) {
+        setApplying(false);
+        onApplyingChange?.(false);
+      }
     }
   };
 

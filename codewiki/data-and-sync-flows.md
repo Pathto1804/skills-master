@@ -65,8 +65,8 @@
   - `Customized` 状态为纯派生计算（内存 stamp 哈希缓存 + `hash_directory_eol_insensitive` 决胜消除 CRLF/LF 误报）；`local_source_status` 存在基线时改为拿基线对比本地源目录，避免本地微调误报上游更新。
   - 后台 `skill_auto_updater`、批量更新 `batch_update_skills`（汇总于 `skipped_customized`）与 CLI `skills update`（未传 `--force`）对已微调技能自动跳过保护；应用内写盘、创建/删除辅助文件及还原基线均在 `RepoLock` 内完成，校验 `SKILL.md` Frontmatter 合法性、激活 `file_watcher::mute_self_writes`、更新 `content_hash` / `.skills-manager/` 并触发 `resync_copy_targets`。
 - **上游三方合并流（`core/skill_merge.rs`）**：
-  - 对存在 `Baseline` 的已微调 `git` / `skillssh` 技能，手动更新进入 **Merge Review**：`prepare_skill_update_merge` 将最新上游提取到隔离临时目录 `<temp_dir>/skills-master-merge-<uuid>`（启动后台清扫过期残留目录），结合 `git2::Patch` 与 `git merge-file --diff3 -p` 对 `Base / Local / Upstream` 按 8 类矩阵分类（`upstream_only`、`local_only`、`local_added`、`upstream_deleted`、`auto_merged`、`text_conflict`、`modify_delete_conflict`、`binary_conflict`）并绑定 `plan_token` + `local_hash` + `upstream_revision`。
-  - 全部冲突决议在内存态维护，绝不向工作区写入 `<<<<<<<` 冲突标记；`apply_skill_update_merge` 在 `RepoLock` 内校验 `MERGE_PLAN_STALE` 与全部冲突已解决，保真原文件 `CRLF`/`LF` 换行符并在同级 `staged_path_for` 组装后原子调用 `swap_skill_directory`，随后将 `<base_dir>/baselines/<skill_id>/` 推进至最新 `Upstream`、更新 SQLite 与 `.skills-manager/` 并触发 `resync_copy_targets`。
+  - 对存在 `Baseline` 的已微调 `git` / `skillssh` 技能，手动更新进入 **Merge Review**：`prepare_skill_update_merge` 在 Unix 上以 `0700` 权限创建隔离临时根目录 `<temp_dir>/skills-master-merge-<uuid>`，支持按 request id 取消远端查询、克隆与文件分类（启动后台清扫过期残留目录）。`git2::Patch` 与带 30 秒超时/取消控制的 `git merge-file --diff3 -p` 对 `Base / Local / Upstream` 按 8 类矩阵分类，并将 `local_hash`、全树指纹、来源身份元组与 `upstream_revision` 绑定至 `plan_token`。
+  - 全部冲突决议在内存态维护，绝不向工作区写入 `<<<<<<<` 冲突标记。暂存树从本地完整目录构建，保留哈希范围外文件、空目录及 symlink/junction，拒绝与本地忽略条目发生目标路径冲突；计划阶段校验文件与目录前缀冲突。`apply_skill_update_merge` 在 `RepoLock` 内复核来源身份与本地完整树状态，暂存完成后、目录交换前再次比较内容哈希与全树指纹，变化时返回 `MERGE_PLAN_STALE`。后端应用守卫串行化 apply/cancel，前端 `SkillDetailPanel` / `DetailSheet` 在应用期间锁定关闭入口；目录交换保留旧备份，Baseline、SQLite、copy 目标重同步或 `.skills-manager/` 任一步失败都会显式回滚，所有阶段成功后才清理备份，单独的旧目录清理失败只记警告。
 
 ## 6. 从旧版 `Skills Manager` 非破坏性迁移流（`legacy_migration.rs`）
 

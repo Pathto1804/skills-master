@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ManagedSkill, MergePlan } from "../lib/tauri";
+import type { ApplyMergeResult, ManagedSkill, MergePlan } from "../lib/tauri";
 import * as api from "../lib/tauri";
 import { SkillMergeReview } from "./SkillMergeReview";
 
@@ -89,6 +89,70 @@ afterEach(async () => {
 });
 
 describe("SkillMergeReview", () => {
+  it("cancels a late plan token after unmount without updating removed state", async () => {
+    let resolvePrepare!: (plan: MergePlan) => void;
+    vi.mocked(api.prepareSkillUpdateMerge).mockReturnValueOnce(
+      new Promise<MergePlan>((resolve) => {
+        resolvePrepare = resolve;
+      })
+    );
+
+    await act(async () => {
+      root.render(<SkillMergeReview skill={skill} onClose={() => {}} onApplied={() => {}} />);
+    });
+    const requestId = vi.mocked(api.prepareSkillUpdateMerge).mock.calls[0][1];
+    const latePlan: MergePlan = {
+      plan_token: "tok-late",
+      skill_id: "demo",
+      skill_name: "Demo Skill",
+      upstream_revision: "rev-late",
+      conflict_count: 0,
+      files: [],
+    };
+
+    await act(async () => root.unmount());
+    await act(async () => {
+      resolvePrepare(latePlan);
+      await Promise.resolve();
+    });
+
+    expect(api.cancelSkillUpdateMerge).toHaveBeenCalledWith("tok-late", requestId);
+    expect(document.body.textContent).not.toContain("Demo Skill");
+  });
+
+  it("does not cancel a merge session when unmounted during apply", async () => {
+    const plan: MergePlan = {
+      plan_token: "tok-applying",
+      skill_id: "demo",
+      skill_name: "Demo Skill",
+      upstream_revision: "rev-applying",
+      conflict_count: 0,
+      files: [],
+    };
+    let resolveApply!: (result: ApplyMergeResult) => void;
+    vi.mocked(api.prepareSkillUpdateMerge).mockResolvedValueOnce(plan);
+    vi.mocked(api.applySkillUpdateMerge).mockReturnValueOnce(
+      new Promise<ApplyMergeResult>((resolve) => {
+        resolveApply = resolve;
+      })
+    );
+
+    await act(async () => {
+      root.render(<SkillMergeReview skill={skill} onClose={() => {}} onApplied={() => {}} />);
+    });
+    const applyButton = document.body.querySelector<HTMLButtonElement>(
+      "[data-testid=apply-merge-btn]"
+    )!;
+    await act(async () => applyButton.click());
+    expect(document.body.textContent).toContain("mySkills.mergeReview.applying");
+
+    await act(async () => root.unmount());
+    expect(api.cancelSkillUpdateMerge).not.toHaveBeenCalled();
+    resolveApply({ skill, applied_files: 0 });
+    await act(async () => Promise.resolve());
+    expect(api.cancelSkillUpdateMerge).not.toHaveBeenCalled();
+  });
+
   it("groups files, tracks unresolved conflict count, allows hunk & manual resolution, and applies merge", async () => {
     const plan: MergePlan = {
       plan_token: "tok-1",

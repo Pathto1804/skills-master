@@ -235,6 +235,7 @@ function SkillDetailPanelContent({
   const [fileToDelete, setFileToDelete] = useState<string | null>(null);
   const [updateCustomizedOpen, setUpdateCustomizedOpen] = useState(false);
   const [mergeReviewActive, setMergeReviewActive] = useState(Boolean(initialMergeReview));
+  const [mergeReviewApplying, setMergeReviewApplying] = useState(false);
 
   useEffect(() => {
     if (initialMergeReview) {
@@ -518,8 +519,9 @@ function SkillDetailPanelContent({
   );
 
   const handleCloseSheet = useCallback(() => {
+    if (mergeReviewApplying) return;
     runWithDirtyGuard(onClose);
-  }, [onClose, runWithDirtyGuard]);
+  }, [mergeReviewApplying, onClose, runWithDirtyGuard]);
 
   const handleSaveEdit = useCallback(
     async (force = false) => {
@@ -1081,16 +1083,20 @@ function SkillDetailPanelContent({
         actions={actions}
         aside={editingFile || mergeReviewActive ? undefined : aside}
         fullWidth={Boolean(editingFile) || mergeReviewActive || contentTab === "local_diff"}
+        closeDisabled={mergeReviewApplying}
         onClose={handleCloseSheet}
       >
         {mergeReviewActive ? (
           <SkillMergeReview
             skill={skill}
             onClose={() => {
+              setMergeReviewApplying(false);
               setMergeReviewActive(false);
               onMergeReviewClosed?.();
             }}
+            onApplyingChange={setMergeReviewApplying}
             onApplied={async () => {
+              setMergeReviewApplying(false);
               setMergeReviewActive(false);
               onMergeReviewClosed?.();
               await app?.refreshManagedSkills();
