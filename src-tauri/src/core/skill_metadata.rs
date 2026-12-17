@@ -44,19 +44,41 @@ fn parse_skill_md_with_candidates(dir: &Path, candidates: &[&str]) -> SkillMeta 
     }
 }
 
-fn parse_frontmatter(content: &str) -> SkillMeta {
+pub fn parse_frontmatter(content: &str) -> SkillMeta {
+    validate_frontmatter(content).unwrap_or(SkillMeta {
+        name: None,
+        description: None,
+    })
+}
+
+/// Validate YAML frontmatter in a `SKILL.md` / `skill.md` document.
+///
+/// Returns `Ok(SkillMeta)` when there is no frontmatter or the YAML block parses
+/// as a mapping (or empty block). Returns `Err(reason)` when delimiters are
+/// unclosed or YAML syntax is invalid so callers can surface a non-blocking
+/// warning while preserving the previously stored description.
+pub fn validate_frontmatter(content: &str) -> Result<SkillMeta, String> {
     let trimmed = content.trim();
     if !trimmed.starts_with("---") {
-        return SkillMeta {
+        return Ok(SkillMeta {
             name: None,
             description: None,
-        };
+        });
     }
 
     let rest = &trimmed[3..];
-    if let Some(end) = rest.find("---") {
-        let yaml_str = &rest[..end];
-        if let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(yaml_str) {
+    let Some(end) = rest.find("---") else {
+        return Err("Unclosed YAML frontmatter delimiter '---'".to_string());
+    };
+    let yaml_str = &rest[..end];
+    let yaml = serde_yaml::from_str::<serde_yaml::Value>(yaml_str)
+        .map_err(|err| format!("Invalid YAML frontmatter: {err}"))?;
+    match &yaml {
+        serde_yaml::Value::Null => Ok(SkillMeta {
+            name: None,
+            description: None,
+        }),
+        serde_yaml::Value::Mapping(_) => {
             let name = yaml
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -65,13 +87,9 @@ fn parse_frontmatter(content: &str) -> SkillMeta {
                 .get("description")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            return SkillMeta { name, description };
+            Ok(SkillMeta { name, description })
         }
-    }
-
-    SkillMeta {
-        name: None,
-        description: None,
+        _ => Err("YAML frontmatter must be a key-value mapping".to_string()),
     }
 }
 

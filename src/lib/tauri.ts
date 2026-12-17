@@ -41,6 +41,8 @@ export interface ManagedSkill {
   targets: SkillTarget[];
   preset_ids: string[];
   tags: string[];
+  customized?: boolean;
+  has_baseline?: boolean;
 }
 
 export interface SkillTarget {
@@ -89,6 +91,32 @@ export interface SkillFileContent {
   content_kind: "text" | "binary" | "too_large";
   /** Present only when `content_kind === "text"`. */
   text: string | null;
+}
+
+export type LineEnding = "lf" | "crlf";
+
+export interface EditableSkillFile {
+  relative_path: string;
+  content: string;
+  file_hash: string;
+  line_ending: LineEnding;
+  editable: boolean;
+  reason: string | null;
+}
+
+export interface WriteSkillFileResult {
+  relative_path: string;
+  file_hash: string;
+  frontmatter_warning: string | null;
+  skill: ManagedSkill;
+}
+
+export interface LocalDiff {
+  skill_id: string;
+  has_baseline: boolean;
+  is_customized: boolean;
+  entries: SkillSourceDiffEntry[];
+  truncated: boolean;
 }
 
 export type SkillSourceDiffStatus = "added" | "removed" | "modified";
@@ -283,6 +311,50 @@ export const listSkillFiles = (skillId: string) =>
 export const readSkillFile = (skillId: string, relativePath: string) =>
   invoke<SkillFileContent>("read_skill_file", { skillId, relativePath });
 
+export const readSkillFileForEdit = (skillId: string, relativePath: string) =>
+  invoke<EditableSkillFile>("read_skill_file_for_edit", { skillId, relativePath });
+
+export const writeSkillFile = (
+  skillId: string,
+  relativePath: string,
+  content: string,
+  expectedHash: string,
+  force = false
+) =>
+  invoke<WriteSkillFileResult>("write_skill_file", {
+    skillId,
+    relativePath,
+    content,
+    expectedHash,
+    force,
+  });
+
+export const createSkillFile = (
+  skillId: string,
+  relativePath: string,
+  initialContent = ""
+) =>
+  invoke<WriteSkillFileResult>("create_skill_file", {
+    skillId,
+    relativePath,
+    initialContent,
+  });
+
+export const deleteSkillFile = (skillId: string, relativePath: string) =>
+  invoke<void>("delete_skill_file", { skillId, relativePath });
+
+export const openSkillFileExternally = (skillId: string, relativePath: string) =>
+  invoke<void>("open_skill_file_externally", { skillId, relativePath });
+
+export const getSkillLocalDiff = (skillId: string) =>
+  invoke<LocalDiff>("get_skill_local_diff", { skillId });
+
+export const resetSkillToBaseline = (skillId: string, relativePath?: string | null) =>
+  invoke<ManagedSkill>("reset_skill_to_baseline", {
+    skillId,
+    relativePath: relativePath ?? null,
+  });
+
 export const revealSkillFolder = (skillId: string) =>
   invoke<void>("reveal_skill_folder", { skillId });
 
@@ -431,6 +503,8 @@ export interface BatchUpdateSkillsResult {
   unchanged: number;
   /** Skills left alone because updating would have removed files. */
   held_back: string[];
+  /** Skills skipped because they have local customizations against their baseline. */
+  skipped_customized?: string[];
   failed: string[];
 }
 

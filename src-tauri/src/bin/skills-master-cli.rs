@@ -154,6 +154,23 @@ enum SkillsCommand {
         reference: Option<String>,
         #[arg(long)]
         all: bool,
+        /// Overwrite locally customized skills and refresh their baseline.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show Base -> Local unified diff for a skill's local customizations.
+    Diff {
+        reference: String,
+    },
+    /// Revert local customizations back to the skill's recorded baseline.
+    Reset {
+        reference: String,
+        /// Revert only a single relative file path instead of the whole skill.
+        #[arg(long)]
+        file: Option<String>,
+        /// Required confirmation to overwrite/remove local edits.
+        #[arg(long, short)]
+        yes: bool,
     },
     Check {
         reference: Option<String>,
@@ -513,6 +530,8 @@ struct SkillSummary {
     preset_ids: Vec<String>,
     presets: Vec<String>,
     deployed_to: Vec<String>,
+    customized: bool,
+    has_baseline: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -652,6 +671,28 @@ struct UpdateReport {
     /// "already up to date".
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     held_back_removals: Vec<String>,
+    /// True when skipped because the skill has local customizations and
+    /// `--force` was not passed.
+    skipped_customized: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct DiffReport {
+    skill_id: String,
+    name: String,
+    has_baseline: bool,
+    is_customized: bool,
+    truncated: bool,
+    entries: Vec<app_lib::commands::skills::SkillSourceDiffEntryDto>,
+}
+
+#[derive(Debug, Serialize)]
+struct ResetReport {
+    ok: bool,
+    skill_id: String,
+    name: String,
+    file: Option<String>,
+    customized: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1017,10 +1058,30 @@ fn run_skills(args: SkillsArgs, store: &SkillStore, json: bool) -> anyhow::Resul
             let report = run_install(store, &reference, name.as_deref(), kind, sync_target, curation)?;
             print_json(&report, json);
         }
-        SkillsCommand::Update { reference, all } => {
-            let reports = run_update(store, reference.as_deref(), all)?;
+        SkillsCommand::Update {
+            reference,
+            all,
+            force,
+        } => {
+            let reports = run_update(store, reference.as_deref(), all, force)?;
             print_json(&reports, json);
             update_outcome(&reports)?;
+        }
+        SkillsCommand::Diff { reference } => {
+            let report = run_diff(store, &reference)?;
+            if json {
+                print_json(&report, true);
+            } else {
+                print!("{}", format_unified_diff(&report));
+            }
+        }
+        SkillsCommand::Reset {
+            reference,
+            file,
+            yes,
+        } => {
+            let report = run_reset(store, &reference, file.as_deref(), yes)?;
+            print_json(&report, json);
         }
         SkillsCommand::Check {
             reference,
@@ -1140,6 +1201,12 @@ fn list_skills(store: &SkillStore) -> anyhow::Result<Vec<SkillSummary>> {
             .collect();
         deployed_to.sort();
         deployed_to.dedup();
+        let has_baseline = app_lib::core::baseline::has_baseline(&skill.id);
+        let customized = has_baseline
+            && app_lib::core::baseline::is_skill_customized(
+                &skill.id,
+                Path::new(&skill.central_path),
+            );
         items.push(SkillSummary {
             id: skill.id.clone(),
             name: skill.name.clone(),
@@ -1152,6 +1219,8 @@ fn list_skills(store: &SkillStore) -> anyhow::Result<Vec<SkillSummary>> {
             preset_ids,
             presets: preset_names,
             deployed_to,
+            customized,
+            has_baseline,
         });
     }
     Ok(items)
@@ -2072,10 +2141,254 @@ fn update_outcome(reports: &[UpdateReport]) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn run_diff(store: &SkillStore, reference: &str) -> anyhow::Result<DiffReport> {
+    let skill = resolve_skill(store, reference)?;
+    let summary =
+        app_lib::core::baseline::compute_local_diff(&skill.id, Path::new(&skill.central_path))?;
+    Ok(DiffReport {
+        skill_id: skill.id,
+        name: skill.name,
+        has_baseline: summary.has_baseline,
+        is_customized: summary.is_customized,
+        truncated: summary.truncated,
+        entries: summary.entries,
+    })
+}
+
+fn split_diff_lines(text: &str) -> Vec<String> {
+    let normalized = text.replace("\r\n", "\n");
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    let trimmed = normalized.strip_suffix('\n').unwrap_or(&normalized);
+    trimmed.split('\n').map(str::to_string).collect()
+}
+
+#[derive(Clone, Copy)]
+enum DiffOp<'a> {
+    Equal(&'a str),
+    Delete(&'a str),
+    Insert(&'a str),
+}
+
+fn compute_line_ops<'a>(old: &'a [String], new: &'a [String]) -> Vec<DiffOp<'a>> {
+    let m = old.len();
+    let n = new.len();
+    if m.saturating_mul(n) > 2_000_000 {
+        let mut ops = Vec::with_capacity(m + n);
+        for line in old {
+            ops.push(DiffOp::Delete(line));
+        }
+        for line in new {
+            ops.push(DiffOp::Insert(line));
+        }
+        return ops;
+    }
+
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i][j] = if old[i] == new[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+
+    let mut ops = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < m && j < n {
+        if old[i] == new[j] {
+            ops.push(DiffOp::Equal(&old[i]));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            ops.push(DiffOp::Delete(&old[i]));
+            i += 1;
+        } else {
+            ops.push(DiffOp::Insert(&new[j]));
+            j += 1;
+        }
+    }
+    while i < m {
+        ops.push(DiffOp::Delete(&old[i]));
+        i += 1;
+    }
+    while j < n {
+        ops.push(DiffOp::Insert(&new[j]));
+        j += 1;
+    }
+    ops
+}
+
+fn format_text_unified_hunks(old_text: &str, new_text: &str) -> String {
+    let old_lines = split_diff_lines(old_text);
+    let new_lines = split_diff_lines(new_text);
+    let ops = compute_line_ops(&old_lines, &new_lines);
+    if ops.iter().all(|op| matches!(op, DiffOp::Equal(_))) {
+        return String::new();
+    }
+
+    const CONTEXT: usize = 3;
+    let change_indices: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, op)| (!matches!(op, DiffOp::Equal(_))).then_some(idx))
+        .collect();
+    if change_indices.is_empty() {
+        return String::new();
+    }
+
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for idx in change_indices {
+        let start = idx.saturating_sub(CONTEXT);
+        let end = (idx + CONTEXT + 1).min(ops.len());
+        if let Some(last) = ranges.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        ranges.push((start, end));
+    }
+
+    let mut out = String::new();
+    for (start, end) in ranges {
+        let mut old_before = 0usize;
+        let mut new_before = 0usize;
+        for op in &ops[..start] {
+            match op {
+                DiffOp::Equal(_) => {
+                    old_before += 1;
+                    new_before += 1;
+                }
+                DiffOp::Delete(_) => old_before += 1,
+                DiffOp::Insert(_) => new_before += 1,
+            }
+        }
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        let mut body = String::new();
+        for op in &ops[start..end] {
+            match op {
+                DiffOp::Equal(line) => {
+                    old_count += 1;
+                    new_count += 1;
+                    body.push(' ');
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                DiffOp::Delete(line) => {
+                    old_count += 1;
+                    body.push('-');
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                DiffOp::Insert(line) => {
+                    new_count += 1;
+                    body.push('+');
+                    body.push_str(line);
+                    body.push('\n');
+                }
+            }
+        }
+        let old_start = if old_count == 0 { old_before } else { old_before + 1 };
+        let new_start = if new_count == 0 { new_before } else { new_before + 1 };
+        out.push_str(&format!(
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n{body}"
+        ));
+    }
+    out
+}
+
+fn format_unified_diff(report: &DiffReport) -> String {
+    if !report.has_baseline {
+        return format!("No local baseline recorded for '{}'.\n", report.name);
+    }
+    if report.entries.is_empty() {
+        return format!(
+            "No local changes against baseline for '{}'.\n",
+            report.name
+        );
+    }
+
+    let mut out = String::new();
+    for entry in &report.entries {
+        if entry.content_kind == "text" {
+            let old_label = if entry.status == "added" {
+                "/dev/null".to_string()
+            } else {
+                format!("a/{}", entry.relative_path)
+            };
+            let new_label = if entry.status == "removed" {
+                "/dev/null".to_string()
+            } else {
+                format!("b/{}", entry.relative_path)
+            };
+            let hunks = format_text_unified_hunks(
+                entry.original_text.as_deref().unwrap_or(""),
+                entry.updated_text.as_deref().unwrap_or(""),
+            );
+            if !hunks.is_empty() {
+                out.push_str(&format!("--- {old_label}\n+++ {new_label}\n{hunks}"));
+            } else {
+                out.push_str(&format!(
+                    "diff --git a/{0} b/{0}\n{1} (empty file)\n",
+                    entry.relative_path, entry.status
+                ));
+            }
+        } else {
+            out.push_str(&format!(
+                "diff --git a/{0} b/{0}\n{1}: ({2})\n",
+                entry.relative_path, entry.status, entry.content_kind
+            ));
+        }
+    }
+    if report.truncated {
+        out.push_str("... (diff output truncated)\n");
+    }
+    out
+}
+
+fn run_reset(
+    store: &SkillStore,
+    reference: &str,
+    file: Option<&str>,
+    yes: bool,
+) -> anyhow::Result<ResetReport> {
+    let skill = resolve_skill(store, reference)?;
+    if !yes {
+        match file {
+            Some(rel) => bail!(
+                "refusing to reset '{}' in '{}' without --yes",
+                rel,
+                skill.name
+            ),
+            None => bail!(
+                "refusing to reset '{}' to baseline without --yes",
+                skill.name
+            ),
+        }
+    }
+    app_lib::core::baseline::reset_skill_to_baseline(store, &skill.id, file)
+        .map_err(map_app_err)?;
+    let customized =
+        app_lib::core::baseline::is_skill_customized(&skill.id, Path::new(&skill.central_path));
+    Ok(ResetReport {
+        ok: true,
+        skill_id: skill.id,
+        name: skill.name,
+        file: file.map(str::to_string),
+        customized,
+    })
+}
+
 fn run_update(
     store: &SkillStore,
     reference: Option<&str>,
     all: bool,
+    force: bool,
 ) -> anyhow::Result<Vec<UpdateReport>> {
     let targets = select_skill_ids(store, reference, all)?;
     let proxy_config = store.proxy_config();
@@ -2092,6 +2405,31 @@ fn run_update(
                 error: None,
                 skipped: true,
                 held_back_removals: Vec::new(),
+                skipped_customized: false,
+            });
+            continue;
+        }
+        if !force
+            && app_lib::core::baseline::is_skill_customized(
+                &skill.id,
+                Path::new(&skill.central_path),
+            )
+        {
+            reports.push(UpdateReport {
+                update_status: skill.update_status.clone(),
+                skill_id: skill.id.clone(),
+                name: skill.name.clone(),
+                source_type: skill.source_type.clone(),
+                refreshed: false,
+                error: (!all).then(|| {
+                    format!(
+                        "Skill '{}' has local customizations against its baseline; run `skills diff {}` to inspect, `skills reset {} --yes` to revert, or pass `--force` to overwrite",
+                        skill.name, skill.name, skill.name
+                    )
+                }),
+                skipped: true,
+                held_back_removals: Vec::new(),
+                skipped_customized: true,
             });
             continue;
         }
@@ -2111,6 +2449,7 @@ fn run_update(
                             .iter()
                             .map(|p| format!("{}: {}", p.location, p.path))
                             .collect(),
+                        skipped_customized: false,
                     },
                     Err(e) => UpdateReport {
                         update_status: "error".to_string(),
@@ -2121,6 +2460,7 @@ fn run_update(
                         error: Some(e.message.clone()),
                         skipped: false,
                         held_back_removals: Vec::new(),
+                        skipped_customized: false,
                     },
                 }
             }
@@ -2138,6 +2478,7 @@ fn run_update(
                         .iter()
                         .map(|p| format!("{}: {}", p.location, p.path))
                         .collect(),
+                    skipped_customized: false,
                 },
                 Err(e) => UpdateReport {
                     update_status: "error".to_string(),
@@ -2148,6 +2489,7 @@ fn run_update(
                     error: Some(e.message.clone()),
                     skipped: false,
                     held_back_removals: Vec::new(),
+                    skipped_customized: false,
                 },
             },
             other => UpdateReport {
@@ -2161,6 +2503,7 @@ fn run_update(
                 error: (!all).then(|| format!("source type '{other}' cannot be refreshed")),
                 skipped: all,
                 held_back_removals: Vec::new(),
+                skipped_customized: false,
             },
         };
         reports.push(report);
@@ -4739,13 +5082,13 @@ mod tests {
             .unwrap();
 
         // Asked for by name: it cannot be refreshed, and the exit code says so.
-        let named = run_update(&store, Some("site"), false).unwrap();
+        let named = run_update(&store, Some("site"), false, false).unwrap();
         assert!(named[0].error.is_some());
         assert!(!named[0].skipped);
         assert!(update_outcome(&named).is_err());
 
         // `--all` means every skill that can be refreshed: passed over, no failure.
-        let all = run_update(&store, None, true).unwrap();
+        let all = run_update(&store, None, true, false).unwrap();
         assert!(all[0].error.is_none());
         assert!(all[0].skipped);
         assert!(update_outcome(&all).is_ok());
@@ -4775,6 +5118,7 @@ mod tests {
             error: None,
             skipped: false,
             held_back_removals: vec!["library: notes.md".to_string()],
+            skipped_customized: false,
         };
         assert!(update_outcome(&[held_back]).is_ok());
     }
@@ -4806,7 +5150,7 @@ mod tests {
                 last_check_error: None,
             })
             .unwrap();
-        let reports = run_update(&store, None, true).unwrap();
+        let reports = run_update(&store, None, true, false).unwrap();
         assert_eq!(reports.len(), 1);
         let json = serde_json::to_value(&reports[0]).unwrap();
         assert_eq!(json["update_status"], "source_gone");
@@ -5036,6 +5380,109 @@ mod tests {
             store.get_tags_for_skill(&report.skill_id).unwrap(),
             vec!["frontend".to_string(), "ui".to_string(), "web".to_string()]
         );
+    }
+
+    #[test]
+    fn cli_diff_reset_and_update_guard_for_customized_skills() {
+        let _guard = BaseDirGuard(RUNTIME_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
+        let tmp = tempdir().unwrap();
+        let prev_base = tmp.path().join("base");
+        fs::create_dir_all(prev_base.join("skills")).unwrap();
+        central_repo::set_runtime_base_dir_override(Some(prev_base.clone()));
+        central_repo::set_runtime_skills_dir_override(None);
+        let store = SkillStore::new(&prev_base.join("skills.db")).unwrap();
+
+        let src_dir = tmp.path().join("src-local");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(src_dir.join("SKILL.md"), "---\nname: demo-c\n---\nline1\nline2\n").unwrap();
+
+        let central = prev_base.join("skills/demo-c");
+        fs::create_dir_all(&central).unwrap();
+        fs::write(central.join("SKILL.md"), "---\nname: demo-c\n---\nline1\nline2\n").unwrap();
+        let hash = app_lib::core::content_hash::hash_directory(&central).unwrap();
+        store
+            .insert_skill(&SkillRecord {
+                id: "demo-c".into(),
+                name: "demo-c".into(),
+                description: None,
+                source_type: "local".into(),
+                source_ref: Some(src_dir.to_string_lossy().to_string()),
+                source_ref_resolved: None,
+                source_subpath: None,
+                source_branch: None,
+                source_revision: None,
+                remote_revision: None,
+                central_path: central.to_string_lossy().to_string(),
+                content_hash: Some(hash),
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+                status: "ok".into(),
+                update_status: "local_only".into(),
+                last_checked_at: None,
+                last_check_error: None,
+            })
+            .unwrap();
+        app_lib::core::baseline::write_baseline_from_dir("demo-c", &central).unwrap();
+
+        // List / status initially not customized
+        let listed = list_skills(&store).unwrap();
+        let summary = listed.iter().find(|s| s.id == "demo-c").unwrap();
+        assert!(summary.has_baseline);
+        assert!(!summary.customized);
+
+        // Customize central copy and update upstream source
+        fs::write(central.join("SKILL.md"), "---\nname: demo-c\n---\nline1\nlocal edit\n").unwrap();
+        app_lib::core::baseline::invalidate_local_cache(&central);
+        fs::write(src_dir.join("SKILL.md"), "---\nname: demo-c\n---\nline1\nupstream v2\n").unwrap();
+
+        let status = skill_status(&store, "demo-c").unwrap();
+        assert!(status.skill.customized);
+
+        // Diff reports unified diff
+        let diff = run_diff(&store, "demo-c").unwrap();
+        assert!(diff.is_customized);
+        let unified = format_unified_diff(&diff);
+        assert!(unified.contains("--- a/SKILL.md"));
+        assert!(unified.contains("+++ b/SKILL.md"));
+        assert!(unified.contains("-line2"));
+        assert!(unified.contains("+local edit"));
+
+        // Single update without --force fails with skipped_customized
+        let single = run_update(&store, Some("demo-c"), false, false).unwrap();
+        assert!(single[0].skipped_customized);
+        assert!(single[0].error.is_some());
+        assert!(update_outcome(&single).is_err());
+
+        // --all without --force skips customized skill without failing
+        let all = run_update(&store, None, true, false).unwrap();
+        let c_rep = all.iter().find(|r| r.skill_id == "demo-c").unwrap();
+        assert!(c_rep.skipped_customized);
+        assert!(c_rep.skipped);
+        assert!(c_rep.error.is_none());
+
+        // Reset without --yes fails; with --yes restores baseline
+        assert!(run_reset(&store, "demo-c", None, false).is_err());
+        let reset = run_reset(&store, "demo-c", None, true).unwrap();
+        assert!(reset.ok);
+        assert!(!reset.customized);
+        assert_eq!(
+            fs::read_to_string(central.join("SKILL.md")).unwrap(),
+            "---\nname: demo-c\n---\nline1\nline2\n"
+        );
+
+        // Customize again, then force update overwrites and refreshes baseline
+        fs::write(central.join("SKILL.md"), "---\nname: demo-c\n---\nline1\nlocal edit 2\n").unwrap();
+        app_lib::core::baseline::invalidate_local_cache(&central);
+        let forced = run_update(&store, Some("demo-c"), false, true).unwrap();
+        assert!(!forced[0].skipped_customized);
+        assert!(forced[0].refreshed);
+        assert!(update_outcome(&forced).is_ok());
+        assert_eq!(
+            fs::read_to_string(central.join("SKILL.md")).unwrap(),
+            "---\nname: demo-c\n---\nline1\nupstream v2\n"
+        );
+        assert!(!app_lib::core::baseline::is_skill_customized("demo-c", &central));
     }
 }
 

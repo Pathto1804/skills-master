@@ -97,6 +97,8 @@ export function PresetDetail() {
     setSkillToDelete,
     pendingRemoval,
     setPendingRemoval,
+    customizedUpdateConfirm,
+    setCustomizedUpdateConfirm,
     canRefresh,
     refreshLabel,
     handleCheckUpdate,
@@ -733,7 +735,7 @@ export function PresetDetail() {
         refreshLabel={selectedSkill ? refreshLabel(selectedSkill) : undefined}
         updating={!!selectedSkill && updatingSkillId === selectedSkill.id}
         checking={!!selectedSkill && checkingSkillId === selectedSkill.id}
-        onRefresh={selectedSkill ? () => { void handleRefreshSkill(selectedSkill); } : undefined}
+        onRefresh={selectedSkill ? () => { void handleRefreshSkill(selectedSkill, undefined, true); } : undefined}
         onCheckUpdate={selectedSkill ? () => { void handleCheckUpdate(selectedSkill); } : undefined}
         onRelinkSource={selectedSkill ? () => { void handleRelinkSource(selectedSkill); } : undefined}
         onDetachSource={selectedSkill ? () => { void handleDetachSource(selectedSkill); } : undefined}
@@ -742,6 +744,23 @@ export function PresetDetail() {
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
       />
 
+      <ConfirmDialog
+        open={customizedUpdateConfirm !== null}
+        tone="warning"
+        title={t("mySkills.updateActions.customizedUpdateTitle")}
+        message={t("mySkills.updateActions.customizedUpdateMessage", {
+          name: customizedUpdateConfirm?.name ?? "",
+        })}
+        confirmLabel={t("mySkills.updateActions.customizedUpdateConfirm")}
+        onClose={() => setCustomizedUpdateConfirm(null)}
+        onConfirm={async () => {
+          const target = customizedUpdateConfirm;
+          setCustomizedUpdateConfirm(null);
+          if (target) {
+            await handleRefreshSkill(target, undefined, true);
+          }
+        }}
+      />
       <ConfirmDialog
         open={pendingRemoval !== null}
         tone="warning"

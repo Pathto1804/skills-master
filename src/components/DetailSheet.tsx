@@ -21,6 +21,8 @@ interface DetailSheetProps {
   subtitle?: ReactNode;
   /** Right column; omitted means a single column. */
   aside?: ReactNode;
+  /** Expand main column past 760px and stretch full height for editors/diffs. */
+  fullWidth?: boolean;
   onClose: () => void;
   /** Main column. */
   children: ReactNode;
@@ -35,6 +37,7 @@ export function DetailSheet({
   icon,
   subtitle,
   aside,
+  fullWidth = false,
   onClose,
   children,
 }: DetailSheetProps) {
@@ -108,8 +111,20 @@ export function DetailSheet({
           </div>
         </header>
         <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 overflow-y-auto px-6 pt-4 pb-6 scrollbar-hide">
-            <div className="mx-auto w-full max-w-[760px]">{children}</div>
+          <div
+            className={cn(
+              "min-w-0 flex-1 overflow-y-auto px-6 pt-4 pb-6 scrollbar-hide",
+              fullWidth && "flex min-h-0 flex-col"
+            )}
+          >
+            <div
+              className={cn(
+                "mx-auto w-full",
+                fullWidth ? "flex min-h-0 flex-1 flex-col" : "max-w-[760px]"
+              )}
+            >
+              {children}
+            </div>
           </div>
           {aside ? (
             <aside className="w-[300px] shrink-0 overflow-y-auto border-l border-border-subtle bg-surface scrollbar-hide">

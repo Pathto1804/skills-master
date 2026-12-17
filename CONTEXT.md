@@ -34,6 +34,14 @@ _Avoid_: Central Library, preset view
 A tracked on-disk placement of a Central Library Skill inside a global Agent or Project Workspace via link or copy, changed only by explicit user action—never implicitly at startup or when enabling an Agent.
 _Avoid_: Enabled-in-preset, implicit startup sync
 
+**Baseline**:
+A machine-local clean upstream snapshot of a Skill (`<base_dir>/baselines/<skill_id>/`), excluded from Git Backup and used solely to track local edits, support one-click revert, and anchor three-way merges.
+_Avoid_: Cache, backup, upstream copy
+
+**Customized**:
+A derived state indicating that a Skill's current files in the Central Library differ from its local Baseline (ignoring line-ending-only differences), with no persisted database column.
+_Avoid_: Dirty, modified, forked, overridden
+
 ### Workflows & Actions
 
 **Deploy**:
@@ -43,3 +51,7 @@ _Avoid_: Enable (ambiguous between adding to a Preset and writing to an Agent), 
 **Batch Import**:
 Bringing multiple Skills into the Central Library in a single operation (from a multi-skill Git repository or a local parent folder), with explicit, opt-in Tag, Preset, and Deploy choices.
 _Avoid_: Auto-grouping, auto-sync import
+
+**Merge Review**:
+The in-memory, hunk-level three-way merge flow (`Base / Local / Upstream`) triggered when a Customized `git` or `skillssh` Skill has an upstream update; changes are written atomically only after every conflict is resolved.
+_Avoid_: Auto-merge, patch apply, conflict file

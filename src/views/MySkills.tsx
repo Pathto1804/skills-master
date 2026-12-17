@@ -116,6 +116,7 @@ export function MySkills() {
   const [sourceSelection, setSourceSelection] = useState<Set<string>>(new Set());
   const [presetSelection, setPresetSelection] = useState<Set<string>>(new Set());
   const [filterMode, setFilterMode] = useState<LibraryFilterMode>("all");
+  const [customizedOnly, setCustomizedOnly] = useState(false);
   const [sortBy, setSortBy] = useState<LibrarySortBy>("name");
   // Which channel (`source_type`) a skill came through — git, skills.sh, a
   // site, a local install, an import. Distinct from the Source grouping below.
@@ -156,6 +157,8 @@ export function MySkills() {
     setSkillToDelete,
     pendingRemoval,
     setPendingRemoval,
+    customizedUpdateConfirm,
+    setCustomizedUpdateConfirm,
     canRefresh,
     refreshLabel,
     handleCheckUpdate,
@@ -255,6 +258,13 @@ export function MySkills() {
 
   // Whether the untagged pill has anything to filter: an empty pill would lie.
   const hasUntaggedSkill = useMemo(() => skills.some((s) => s.tags.length === 0), [skills]);
+  const hasCustomizedSkill = useMemo(() => skills.some((s) => Boolean(s.customized)), [skills]);
+
+  useEffect(() => {
+    if (!hasCustomizedSkill && customizedOnly) {
+      setCustomizedOnly(false);
+    }
+  }, [hasCustomizedSkill, customizedOnly]);
 
   // One definition of "a search is in progress": the same normalization that
   // decides which skills match, so a query of `-` or `_` cannot open every
@@ -271,7 +281,8 @@ export function MySkills() {
     tagFilters.size > 0 ||
     sourceSelection.size > 0 ||
     presetSelection.size > 0 ||
-    filterMode !== "all";
+    filterMode !== "all" ||
+    customizedOnly;
   const clearFilters = () => {
     setSearch("");
     setChannelFilters(new Set());
@@ -279,6 +290,7 @@ export function MySkills() {
     setSourceSelection(new Set());
     setPresetSelection(new Set());
     setFilterMode("all");
+    setCustomizedOnly(false);
   };
 
   const skillDisplayNames = useMemo(() => {
@@ -325,6 +337,8 @@ export function MySkills() {
         const matchTag = skill.tags.some((t) => tagFilters.has(t));
         if (!matchUntagged && !matchTag) return false;
       }
+
+      if (customizedOnly && !skill.customized) return false;
 
       if (filterMode === "deployed") return skill.targets.length > 0;
       if (filterMode === "undeployed") return skill.targets.length === 0;
@@ -406,6 +420,7 @@ export function MySkills() {
     sourceSelection,
     presetSelection,
     filterMode,
+    customizedOnly,
     sortBy,
   ]);
 
@@ -470,6 +485,7 @@ export function MySkills() {
       [...sourceSelection].sort(),
       [...presetSelection].sort(),
       filterMode,
+      customizedOnly,
     ]),
     escapeEnabled:
       !batchTagDialogOpen &&
@@ -715,6 +731,14 @@ export function MySkills() {
           })
         );
       }
+      if (result.skipped_customized && result.skipped_customized.length > 0) {
+        toast.warning(
+          t("mySkills.batchSkippedCustomized", {
+            count: result.skipped_customized.length,
+            names: result.skipped_customized.slice(0, 3).join("、"),
+          })
+        );
+      }
       if (result.failed.length > 0) {
         toast.error(t("mySkills.batchUpdateFailed", { count: result.failed.length }));
       }
@@ -774,6 +798,14 @@ export function MySkills() {
           t("mySkills.batchHeldBack", {
             count: result.held_back.length,
             names: result.held_back.slice(0, 3).join("、"),
+          })
+        );
+      }
+      if (result.skipped_customized && result.skipped_customized.length > 0) {
+        toast.warning(
+          t("mySkills.batchSkippedCustomized", {
+            count: result.skipped_customized.length,
+            names: result.skipped_customized.slice(0, 3).join("、"),
           })
         );
       }
@@ -1156,6 +1188,21 @@ export function MySkills() {
           onChange={setPresetSelection}
           unassignedCount={unassignedCount}
         />
+        {hasCustomizedSkill && (
+          <button
+            type="button"
+            aria-pressed={customizedOnly}
+            onClick={() => setCustomizedOnly((prev) => !prev)}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+              customizedOnly
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "border-border-subtle bg-surface text-muted hover:bg-surface-hover hover:text-secondary"
+            )}
+          >
+            {t("mySkills.customizedBadge")}
+          </button>
+        )}
         {(allTags.length > 0 || hasUntaggedSkill) && (
           <>
             <span className="mx-0.5 h-3 w-px bg-border-subtle" />
@@ -1450,6 +1497,11 @@ export function MySkills() {
                         {sourceIcon(skill.source_type)}
                         {sourceTypeLabel(skill)}
                       </span>
+                      {skill.customized && (
+                        <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                          {t("mySkills.customizedBadge")}
+                        </span>
+                      )}
                       {visiblePresets.length > 0 && (
                         <div className="flex min-w-0 items-center gap-1">
                           {visiblePresets.map((preset) => (
@@ -1568,6 +1620,11 @@ export function MySkills() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2.5">
+                  {skill.customized && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      {t("mySkills.customizedBadge")}
+                    </span>
+                  )}
                   {conflictIds.has(skill.id) && (
                     <button
                       onClick={(e) => { e.stopPropagation(); navigate("/backup"); }}
@@ -1668,7 +1725,7 @@ export function MySkills() {
         refreshLabel={selectedSkill ? refreshLabel(selectedSkill) : undefined}
         updating={!!selectedSkill && updatingSkillId === selectedSkill.id}
         checking={!!selectedSkill && checkingSkillId === selectedSkill.id}
-        onRefresh={selectedSkill ? () => { void handleRefreshSkill(selectedSkill); } : undefined}
+        onRefresh={selectedSkill ? () => { void handleRefreshSkill(selectedSkill, undefined, true); } : undefined}
         onCheckUpdate={selectedSkill ? () => { void handleCheckUpdate(selectedSkill); } : undefined}
         onRelinkSource={selectedSkill ? () => { void handleRelinkSource(selectedSkill); } : undefined}
         onDetachSource={selectedSkill ? () => { void handleDetachSource(selectedSkill); } : undefined}
@@ -1677,6 +1734,35 @@ export function MySkills() {
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
       />
 
+      <ConfirmDialog
+        open={customizedUpdateConfirm !== null}
+        tone="warning"
+        title={t("mySkills.updateActions.customizedUpdateTitle")}
+        message={t("mySkills.updateActions.customizedUpdateMessage", {
+          name: customizedUpdateConfirm?.name ?? "",
+        })}
+        confirmLabel={t("mySkills.updateActions.customizedUpdateConfirm")}
+        secondaryAction={
+          customizedUpdateConfirm
+            ? {
+                label: t("mySkills.updateActions.viewMyChanges"),
+                onClick: () => {
+                  const targetId = customizedUpdateConfirm.id;
+                  setCustomizedUpdateConfirm(null);
+                  openSkillDetailById(targetId);
+                },
+              }
+            : undefined
+        }
+        onClose={() => setCustomizedUpdateConfirm(null)}
+        onConfirm={async () => {
+          const target = customizedUpdateConfirm;
+          setCustomizedUpdateConfirm(null);
+          if (target) {
+            await handleRefreshSkill(target, undefined, true);
+          }
+        }}
+      />
       <ConfirmDialog
         open={pendingRemoval !== null}
         tone="warning"

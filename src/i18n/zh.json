@@ -330,6 +330,7 @@
     "sourceRevision": "版本",
     "docTabs": {
       "local": "本地",
+      "myChanges": "我的改动",
       "agentCopy": "Agent 本地副本",
       "localDiff": "本地与中心库差异",
       "diff": "差异",
@@ -392,7 +393,11 @@
       "alreadyUpToDate": "Skill 内容未变化（版本已同步）",
       "removalTitle": "这次更新会删除文件",
       "removalMessage": "更新 {{name}} 会移除 {{count}} 个新版本里没有的文件。如果其中有你自己的东西，先把它移到 skill 文件夹以外——目前还没有任何改动。",
-      "removalConfirm": "仍然更新"
+      "removalConfirm": "仍然更新",
+      "customizedUpdateTitle": "覆盖本地微调？",
+      "customizedUpdateMessage": "「{{name}}」存在相对基础版本的本地微调。此时更新将覆盖你的本地改动，并将基础版本重置为上游最新版本。",
+      "customizedUpdateConfirm": "覆盖并更新",
+      "viewMyChanges": "查看我的改动"
     },
     "gitConfigEntry": "同步配置",
     "filters": {
@@ -491,6 +496,8 @@
       "undoRemove": "点击保留此标签"
     },
     "batchHeldBack": "有 {{count}} 个 skill 未更新——更新会删除文件（{{names}}）。逐个更新可以看到具体是哪些。",
+    "batchSkippedCustomized": "已跳过 {{count}} 个已微调技能（{{names}}）以保护本地改动。",
+    "customizedBadge": "已微调",
     "batchManagePresets": "Preset ({{count}})",
     "batchPresetsUpdated": "已更新 {{count}} 个 Skill 的 Preset 归属",
     "batchPresetDialog": {
@@ -540,7 +547,43 @@
       "executable": "可执行",
       "executableHint": "可执行文件",
       "location": "位置",
-      "lastCheckedLabel": "上次检查"
+      "lastCheckedLabel": "上次检查",
+      "newFile": "新建文件",
+      "newFilePlaceholder": "references/notes.md",
+      "deleteFileTitle": "删除文件",
+      "deleteFileConfirm": "确定删除「{{path}}」吗？",
+      "fileDeleted": "已删除 {{path}}"
+    },
+    "editor": {
+      "edit": "编辑",
+      "openExternally": "用外部编辑器打开",
+      "save": "保存",
+      "exitEdit": "完成",
+      "saved": "已保存修改",
+      "unsaved": "未保存",
+      "sourceOnly": "纯源码",
+      "splitPreview": "左编右预览",
+      "frontmatterWarning": "Frontmatter 语法告警",
+      "externalModified": "磁盘文件已被外部程序修改。",
+      "reloadFromDisk": "重新加载",
+      "overwriteDisk": "以当前内容覆盖",
+      "fileTooLarge": "文件超过 1 MB，无法在应用内编辑。",
+      "discardTitle": "放弃未保存的改动？",
+      "discardMessage": "当前文件有未保存的编辑内容，离开后将丢失这些改动。",
+      "discardConfirm": "放弃改动"
+    },
+    "localDiff": {
+      "unified": "Unified",
+      "split": "Split",
+      "truncated": "仅显示前 {{count}} 个有变化的文件。",
+      "revertHunk": "还原此块",
+      "revertFile": "还原此文件",
+      "revertAll": "还原到基础版本",
+      "revertAllTitle": "还原整个技能到基础版本？",
+      "revertAllConfirm": "确定将「{{name}}」的所有文件还原到基础版本吗？本地微调与新增文件将被丢弃。",
+      "fileReverted": "已将 {{path}} 还原到基础版本",
+      "skillReverted": "已还原整个技能到基础版本",
+      "noChanges": "相对基础版本暂无本地改动"
     }
   },
   "install": {

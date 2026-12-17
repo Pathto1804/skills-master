@@ -52,6 +52,7 @@ export function useSkillDetailActions({
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [skillToDelete, setSkillToDelete] = useState<ManagedSkill | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemovalState | null>(null);
+  const [customizedUpdateConfirm, setCustomizedUpdateConfirm] = useState<ManagedSkill | null>(null);
   const refreshAfterDeleteRef = useRef<number | null>(null);
 
   const scheduleRefreshAfterDelete = useCallback(() => {
@@ -97,7 +98,11 @@ export function useSkillDetailActions({
   );
 
   const handleRefreshSkill = useCallback(
-    async (skill: ManagedSkill, approvedRemovals?: string) => {
+    async (skill: ManagedSkill, approvedRemovals?: string, bypassCustomizedGuard = false) => {
+      if (!approvedRemovals && !bypassCustomizedGuard && skill.customized) {
+        setCustomizedUpdateConfirm(skill);
+        return;
+      }
       setUpdatingSkillId(skill.id);
       try {
         if (skill.source_type === "local" || skill.source_type === "import") {
@@ -293,7 +298,7 @@ export function useSkillDetailActions({
     if (relinkSource) {
       await handleRelinkSource(target, relinkSource, approval);
     } else {
-      await handleRefreshSkill(target, approval);
+      await handleRefreshSkill(target, approval, true);
     }
   }, [handleRefreshSkill, handleRelinkSource, pendingRemoval]);
 
@@ -306,6 +311,8 @@ export function useSkillDetailActions({
     setSkillToDelete,
     pendingRemoval,
     setPendingRemoval,
+    customizedUpdateConfirm,
+    setCustomizedUpdateConfirm,
     canRefresh: canRefreshSkill,
     refreshLabel,
     handleCheckUpdate,

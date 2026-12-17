@@ -22,3 +22,7 @@ export function useThemeContext() {
   if (!ctx) throw new Error("useThemeContext must be used within ThemeProvider");
   return ctx;
 }
+
+export function useOptionalThemeContext() {
+  return useContext(ThemeContext);
+}
