@@ -359,6 +359,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   })
                 );
               }
+              if (result.skipped_customized && result.skipped_customized.length > 0) {
+                toast.warning(
+                  i18n.t("mySkills.batchSkippedCustomized", {
+                    count: result.skipped_customized.length,
+                    names: result.skipped_customized.slice(0, 3).join("、"),
+                  })
+                );
+              }
               if (result.failed.length > 0) {
                 console.warn("Auto-update failures:", result.failed);
                 toast.error(

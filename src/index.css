@@ -28,6 +28,17 @@
     --color-accent-border: rgba(5,150,105,0.25);
     --color-danger: #DC2626;
     --color-danger-bg: rgba(220,38,38,0.08);
+    --cm-bg: #FFFFFF;
+    --cm-gutter-bg: #F4F4F5;
+    --cm-gutter-text: #71717A;
+    --cm-active-line: rgba(24, 24, 27, 0.04);
+    --cm-selection: rgba(5, 150, 105, 0.16);
+    --cm-diff-added-bg: #dafbe1;
+    --cm-diff-added-text-bg: #aceebb;
+    --cm-diff-added-border: #1a7f37;
+    --cm-diff-removed-bg: #ffebe9;
+    --cm-diff-removed-text-bg: #ffd7d5;
+    --cm-diff-removed-border: #cf222e;
   }
 
   /* Dark theme */
@@ -54,6 +65,17 @@
     --color-accent-border: rgba(16,185,129,0.25);
     --color-danger: #EF4444;
     --color-danger-bg: rgba(239,68,68,0.08);
+    --cm-bg: #131317;
+    --cm-gutter-bg: #0F0F13;
+    --cm-gutter-text: #71717A;
+    --cm-active-line: rgba(255, 255, 255, 0.04);
+    --cm-selection: rgba(16, 185, 129, 0.22);
+    --cm-diff-added-bg: #12261e;
+    --cm-diff-added-text-bg: #1b4721;
+    --cm-diff-added-border: #2ea043;
+    --cm-diff-removed-bg: #2d1013;
+    --cm-diff-removed-text-bg: #541c20;
+    --cm-diff-removed-border: #f85149;
   }
 
   /* System preference fallback (when no .dark class and user chose "system") */
@@ -163,5 +185,94 @@
 
   .app-badge {
     @apply inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-hover px-2.5 py-1 text-[12px] font-medium text-tertiary;
+  }
+
+  /* CodeMirror 6 & @codemirror/merge theme integration */
+  .cm-skill-editor .cm-editor {
+    height: 100%;
+    background-color: var(--cm-bg);
+    color: var(--color-text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .cm-skill-editor .cm-editor.cm-focused {
+    outline: none;
+  }
+
+  .cm-skill-editor .cm-gutters {
+    background-color: var(--cm-gutter-bg);
+    color: var(--cm-gutter-text);
+    border-right: 1px solid var(--color-border-subtle);
+  }
+
+  .cm-skill-editor .cm-activeLine {
+    background-color: var(--cm-active-line);
+  }
+
+  .cm-skill-editor .cm-activeLineGutter {
+    background-color: var(--cm-active-line);
+    color: var(--color-text-secondary);
+  }
+
+  .cm-skill-editor .cm-selectionBackground,
+  .cm-skill-editor .cm-editor ::selection {
+    background-color: var(--cm-selection);
+  }
+
+  .cm-skill-merge .cm-mergeView {
+    height: 100%;
+    overflow: auto;
+    background-color: var(--cm-bg);
+  }
+
+  .cm-skill-merge .cm-mergeViewEditors {
+    align-items: stretch;
+  }
+
+  .cm-skill-merge .cm-changedLine {
+    background-color: var(--cm-diff-added-bg);
+  }
+
+  .cm-skill-merge .cm-changedText {
+    background-color: var(--cm-diff-added-text-bg);
+  }
+
+  .cm-skill-merge .cm-deletedChunk {
+    background-color: var(--cm-diff-removed-bg);
+    border-left: 3px solid var(--cm-diff-removed-border);
+  }
+
+  .cm-skill-merge .cm-deletedChunk del,
+  .cm-skill-merge .cm-deletedText {
+    background-color: var(--cm-diff-removed-text-bg);
+  }
+
+  .cm-skill-merge .cm-merge-revert {
+    background-color: var(--cm-gutter-bg);
+    border-left: 1px solid var(--color-border-subtle);
+    border-right: 1px solid var(--color-border-subtle);
+  }
+
+  .cm-skill-merge .cm-chunkButtons,
+  .cm-skill-merge .cm-merge-revert button {
+    font-family: inherit;
+  }
+
+  .cm-skill-merge .cm-diff-revert-btn {
+    background-color: var(--color-surface);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+
+  .cm-skill-merge .cm-diff-revert-btn:hover {
+    background-color: var(--color-surface-hover);
   }
 }

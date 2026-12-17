@@ -217,4 +217,29 @@ describe("MySkills filtering and sorting", () => {
     });
     expect(renderedSkillHeadings(node)).toEqual(["beta", "alpha"]);
   });
+
+  it("conditionally renders Customized filter chip only when customized skills exist", async () => {
+    const cleanNode = await render("grid");
+    const chipBefore = Array.from(cleanNode.querySelectorAll("button")).find(
+      (b) => b.textContent === "mySkills.customizedBadge"
+    );
+    expect(chipBefore).toBeUndefined();
+
+    const originalAlpha = app.managedSkills[1];
+    app.managedSkills = [
+      app.managedSkills[0],
+      { ...originalAlpha, customized: true, has_baseline: true },
+    ];
+    try {
+      const node = await render("grid");
+      const chip = Array.from(node.querySelectorAll("button")).find(
+        (b) => b.textContent === "mySkills.customizedBadge"
+      );
+      expect(chip).toBeDefined();
+      click(chip!);
+      expect(renderedSkillHeadings(node)).toEqual(["alpha"]);
+    } finally {
+      app.managedSkills = [app.managedSkills[0], originalAlpha];
+    }
+  });
 });

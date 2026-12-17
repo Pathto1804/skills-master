@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   Binary,
   Check,
   CloudOff,
+  Columns2,
   Copy,
   Download,
+  ExternalLink,
+  FileCode2,
   FileQuestion,
   FileText,
   FileWarning,
@@ -16,10 +21,13 @@ import {
   Globe,
   HardDrive,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   SquareTerminal,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -32,16 +40,22 @@ import { getLocalStatusMeta } from "../lib/localSkillStatus";
 import {
   addSkillToPreset,
   createPreset,
+  createSkillFile,
+  deleteSkillFile,
   getGlobalLocalSkillDocument,
   getSkillDocument,
   getSourceSkillDocument,
   getSkillSourceDiff,
   listSkillFiles,
+  openSkillFileExternally,
   readSkillFile,
+  readSkillFileForEdit,
   removeSkillFromPreset,
   revealSkillFolder,
   syncSkillToTool,
   unsyncSkillFromTool,
+  writeSkillFile,
+  type EditableSkillFile,
   type ManagedSkill,
   type Preset,
   type Project,
@@ -57,6 +71,9 @@ import {
 import { useOptionalApp } from "../context/AppContext";
 import { SkillSourceDiffViewer } from "./SkillSourceDiffViewer";
 import { DocumentDiffViewer } from "./DocumentDiffViewer";
+import { SkillCodeEditor } from "./SkillCodeEditor";
+import { SkillLocalDiffEditor } from "./SkillLocalDiffEditor";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DetailSheet } from "./DetailSheet";
 import { SkillMarkdown } from "./SkillMarkdown";
 import { AgentToggleSection, type AgentToggleItem } from "./AgentToggleSection";
@@ -68,7 +85,31 @@ import { CreatePresetDialog } from "./CreatePresetDialog";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
 
-type ContentTab = "local" | "workspace_local" | "workspace_diff" | "diff" | "source" | "files";
+type ContentTab =
+  | "local"
+  | "local_diff"
+  | "workspace_local"
+  | "workspace_diff"
+  | "diff"
+  | "source"
+  | "files";
+
+interface EditingFileState {
+  relativePath: string;
+  savedContent: string;
+  draft: string;
+  diskHash: string;
+  editable: boolean;
+  reason: string | null;
+}
+
+function isRootSkillMarkerPath(relativePath: string): boolean {
+  return !relativePath.includes("/") && relativePath.toLowerCase() === "skill.md";
+}
+
+function isMarkdownFile(relativePath: string): boolean {
+  return /\.(md|markdown)$/i.test(relativePath);
+}
 
 export interface WorkspaceLocalContext {
   agentKey: string;
@@ -174,6 +215,18 @@ function SkillDetailPanelContent({
   const [createPresetOpen, setCreatePresetOpen] = useState(false);
   const [tagEditing, setTagEditing] = useState(false);
   const [tagValue, setTagValue] = useState("");
+  const [editingFile, setEditingFile] = useState<EditingFileState | null>(null);
+  const [editViewMode, setEditViewMode] = useState<"source" | "split">("source");
+  const [debouncedPreview, setDebouncedPreview] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [frontmatterWarning, setFrontmatterWarning] = useState<string | null>(null);
+  const [externalConflict, setExternalConflict] = useState<EditableSkillFile | null>(null);
+  const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFilePath, setNewFilePath] = useState("");
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [fileToDelete, setFileToDelete] = useState<string | null>(null);
+  const [updateCustomizedOpen, setUpdateCustomizedOpen] = useState(false);
   const localRequestIdRef = useRef(0);
   const sourceRequestedRef = useRef<string | null>(null);
   const diffRequestedRef = useRef<string | null>(null);
@@ -199,9 +252,11 @@ function SkillDetailPanelContent({
   const contentTab: ContentTab =
     !supportsSourceDiff && (requestedTab === "diff" || requestedTab === "source")
       ? "local"
-      : !hasWorkspaceDiff && (requestedTab === "workspace_local" || requestedTab === "workspace_diff")
+      : !skill.customized && requestedTab === "local_diff"
         ? "local"
-        : requestedTab;
+        : !hasWorkspaceDiff && (requestedTab === "workspace_local" || requestedTab === "workspace_diff")
+          ? "local"
+          : requestedTab;
   const localDocVersion = `${skill.id}:${skill.updated_at}`;
   const sourceVersion = [
     skill.id,
@@ -346,6 +401,221 @@ function SkillDetailPanelContent({
   const sourceDiffFailed = currentDiff !== null && currentDiff.diff === null;
   const workspaceLocalFailed = currentWorkspaceLocal !== null && currentWorkspaceLocal.doc === null;
 
+  const isEditDirty = Boolean(editingFile && editingFile.editable && editingFile.draft !== editingFile.savedContent);
+
+  useEffect(() => {
+    if (!editingFile || !isMarkdownFile(editingFile.relativePath) || editViewMode !== "split") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedPreview(editingFile.draft);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [editingFile, editViewMode]);
+
+  const editingRef = useRef(editingFile);
+  const isDirtyRef = useRef(isEditDirty);
+  const isEditing = editingFile !== null;
+
+  useEffect(() => {
+    editingRef.current = editingFile;
+    isDirtyRef.current = isEditDirty;
+  }, [editingFile, isEditDirty]);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    try {
+      void Promise.resolve(
+        listen("app-files-changed", () => {
+          const current = editingRef.current;
+          if (!current || !active) return;
+          void readSkillFileForEdit(skillId, current.relativePath)
+            .then((latest) => {
+              if (!active || !editingRef.current || editingRef.current.relativePath !== current.relativePath) {
+                return;
+              }
+              if (latest.file_hash === editingRef.current.diskHash) return;
+              if (!isDirtyRef.current) {
+                setEditingFile({
+                  relativePath: latest.relative_path,
+                  savedContent: latest.content,
+                  draft: latest.content,
+                  diskHash: latest.file_hash,
+                  editable: latest.editable,
+                  reason: latest.reason,
+                });
+                setDebouncedPreview(latest.content);
+                setExternalConflict(null);
+              } else {
+                setExternalConflict(latest);
+              }
+            })
+            .catch(() => {});
+        })
+      )
+        .then((fn) => {
+          if (active) unlisten = fn;
+          else fn();
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore in test environments without Tauri event internals.
+    }
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [skillId, isEditing]);
+
+  const openEditorForPath = useCallback(
+    async (relativePath: string) => {
+      try {
+        const file = await readSkillFileForEdit(skillId, relativePath);
+        setEditingFile({
+          relativePath: file.relative_path,
+          savedContent: file.content,
+          draft: file.content,
+          diskHash: file.file_hash,
+          editable: file.editable,
+          reason: file.reason,
+        });
+        setDebouncedPreview(file.content);
+        setEditViewMode("source");
+        setFrontmatterWarning(null);
+        setExternalConflict(null);
+      } catch (error: unknown) {
+        toast.error(getErrorMessage(error, t("common.error")));
+      }
+    },
+    [skillId, t]
+  );
+
+  const runWithDirtyGuard = useCallback(
+    (action: () => void) => {
+      if (isEditDirty) {
+        setDiscardAction(() => action);
+      } else {
+        action();
+      }
+    },
+    [isEditDirty]
+  );
+
+  const handleCloseSheet = useCallback(() => {
+    runWithDirtyGuard(onClose);
+  }, [onClose, runWithDirtyGuard]);
+
+  const handleSaveEdit = useCallback(
+    async (force = false) => {
+      const current = editingFile;
+      if (!current || !current.editable || savingEdit) return;
+      setSavingEdit(true);
+      try {
+        const res = await writeSkillFile(
+          skillId,
+          current.relativePath,
+          current.draft,
+          current.diskHash,
+          force
+        );
+        setEditingFile((prev) =>
+          prev && prev.relativePath === current.relativePath
+            ? {
+                ...prev,
+                savedContent: current.draft,
+                diskHash: res.file_hash,
+              }
+            : prev
+        );
+        setFrontmatterWarning(res.frontmatter_warning);
+        setExternalConflict(null);
+        toast.success(t("mySkills.editor.saved"));
+        filesRequestedRef.current = null;
+        await app?.refreshManagedSkills();
+      } catch (error: unknown) {
+        const msg = getErrorMessage(error, t("common.error"));
+        if (msg.includes("CONFLICT_EXTERNAL_MODIFIED")) {
+          const latest = await readSkillFileForEdit(skillId, current.relativePath).catch(() => null);
+          if (latest) {
+            setExternalConflict(latest);
+          } else {
+            toast.error(msg);
+          }
+        } else {
+          toast.error(msg);
+        }
+      } finally {
+        setSavingEdit(false);
+      }
+    },
+    [app, editingFile, savingEdit, skillId, t]
+  );
+
+  const handleReloadFromDisk = () => {
+    if (!externalConflict) return;
+    setEditingFile({
+      relativePath: externalConflict.relative_path,
+      savedContent: externalConflict.content,
+      draft: externalConflict.content,
+      diskHash: externalConflict.file_hash,
+      editable: externalConflict.editable,
+      reason: externalConflict.reason,
+    });
+    setDebouncedPreview(externalConflict.content);
+    setExternalConflict(null);
+  };
+
+  const handleOpenExternally = useCallback(
+    async (relativePath: string) => {
+      try {
+        await openSkillFileExternally(skillId, relativePath);
+      } catch (error: unknown) {
+        toast.error(getErrorMessage(error, t("common.error")));
+      }
+    },
+    [skillId, t]
+  );
+
+  const handleCreateFile = async () => {
+    const trimmed = newFilePath.trim();
+    if (!trimmed || creatingFile) return;
+    setCreatingFile(true);
+    try {
+      const res = await createSkillFile(skillId, trimmed, "");
+      setNewFileOpen(false);
+      setNewFilePath("");
+      filesRequestedRef.current = null;
+      await app?.refreshManagedSkills();
+      const list = await listSkillFiles(skillId).catch(() => null);
+      if (list) setFilesResult({ version: `${skillId}:${res.skill.updated_at}`, files: list });
+      setOpenFilePath(res.relative_path);
+      await openEditorForPath(res.relative_path);
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, t("common.error")));
+    } finally {
+      setCreatingFile(false);
+    }
+  };
+
+  const handleDeleteFile = async () => {
+    if (!fileToDelete) return;
+    const target = fileToDelete;
+    await deleteSkillFile(skillId, target);
+    toast.success(t("mySkills.detail.fileDeleted", { path: target }));
+    if (openFilePath === target) {
+      setOpenFilePath(null);
+    }
+    if (editingFile?.relativePath === target) {
+      setEditingFile(null);
+    }
+    filesRequestedRef.current = null;
+    await app?.refreshManagedSkills();
+    const list = await listSkillFiles(skillId).catch(() => null);
+    if (list) setFilesResult({ version: localDocVersion, files: list });
+  };
+
   const deployedToolsSet = new Set(skill.targets.map((target) => target.tool));
   const toolList = tools ?? [];
   const knownToolKeys = new Set(toolList.map((tool) => tool.key));
@@ -468,6 +738,14 @@ function SkillDetailPanelContent({
           ? t("mySkills.updateStatus.error")
           : null;
   const showUpdatePill = skill.update_status === "update_available" && !!canRefresh && !!onRefresh;
+  const handleTriggerUpdate = () => {
+    if (!onRefresh) return;
+    if (skill.customized) {
+      setUpdateCustomizedOpen(true);
+    } else {
+      onRefresh();
+    }
+  };
 
   const actions = (
     <>
@@ -482,7 +760,7 @@ function SkillDetailPanelContent({
       {showUpdatePill && (
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={handleTriggerUpdate}
           disabled={updating}
           className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-amber-500/12 px-2.5 text-[12px] font-medium text-amber-600 outline-none transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-400"
           title={refreshLabel}
@@ -510,7 +788,13 @@ function SkillDetailPanelContent({
     }
   };
 
-  const meta = onAddTag && onRemoveTag ? (
+  const customizedBadge = skill.customized ? (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+      {t("mySkills.customizedBadge")}
+    </span>
+  ) : null;
+
+  const tagsMeta = onAddTag && onRemoveTag ? (
     <SkillTagEditor
       tags={skill.tags}
       allTags={allTags ?? skill.tags}
@@ -535,6 +819,14 @@ function SkillDetailPanelContent({
       ))}
     </div>
   ) : null;
+
+  const meta =
+    customizedBadge || tagsMeta ? (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {customizedBadge}
+        {tagsMeta}
+      </div>
+    ) : null;
 
   const presetList = presets ?? [];
 
@@ -633,6 +925,9 @@ function SkillDetailPanelContent({
 
   const tabs: SegmentedTab<ContentTab>[] = [
     { key: "local", label: t("mySkills.docTabs.local") },
+    ...(skill.customized
+      ? [{ key: "local_diff" as const, label: t("mySkills.docTabs.myChanges") }]
+      : []),
     ...(hasWorkspaceDiff
       ? [
           { key: "workspace_local" as const, label: t("mySkills.docTabs.agentCopy") },
@@ -648,13 +943,27 @@ function SkillDetailPanelContent({
     { key: "files", label: t("mySkills.docTabs.files") },
   ];
 
+  const activeToolbarFilePath =
+    contentTab === "local" && activeDoc
+      ? activeDoc.filename
+      : contentTab === "files" && openFilePath && openFileListed
+        ? openFilePath
+        : null;
+
   const loadingPaper = <DetailEmptyPaper loading text={t("common.loading")} />;
   const unavailablePaper = <DetailEmptyPaper icon={CloudOff} text={t("mySkills.sourceDiffUnavailable")} />;
 
   // Documents sit on a white paper; the diff and the file list are panels of
   // their own and stay on the grey background.
   let body: ReactNode;
-  if (contentTab === "workspace_local") {
+  if (contentTab === "local_diff") {
+    body = (
+      <SkillLocalDiffEditor
+        skill={skill}
+        onSkillUpdated={() => app?.refreshManagedSkills()}
+      />
+    );
+  } else if (contentTab === "workspace_local") {
     body = activeWorkspaceLocalDoc ? (
       <DetailPaper>
         <SkillMarkdown content={activeWorkspaceLocalDoc.content} />
@@ -693,7 +1002,18 @@ function SkillDetailPanelContent({
         openFileListed={openFileListed}
         fileContent={fileResult?.path === openFilePath ? fileResult.content : null}
         fileFailed={fileResult?.path === openFilePath && fileResult.content === null}
+        newFileOpen={newFileOpen}
+        newFilePath={newFilePath}
+        creatingFile={creatingFile}
+        onNewFileOpenChange={(open) => {
+          setNewFileOpen(open);
+          if (!open) setNewFilePath("");
+        }}
+        onNewFilePathChange={setNewFilePath}
+        onCreateFile={() => { void handleCreateFile(); }}
         onOpen={setOpenFilePath}
+        onEditFile={(path) => { void openEditorForPath(path); }}
+        onRequestDeleteFile={(path) => setFileToDelete(path)}
         onRelativeLink={openRelativeLink}
       />
     );
@@ -736,69 +1056,298 @@ function SkillDetailPanelContent({
         description={skill.description}
         meta={meta}
         actions={actions}
-        aside={aside}
-        onClose={onClose}
+        aside={editingFile ? undefined : aside}
+        fullWidth={Boolean(editingFile) || contentTab === "local_diff"}
+        onClose={handleCloseSheet}
       >
-        {hasWorkspaceDiff && workspaceLocalContext && workspaceStatusMeta && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className={cn(
-                  "inline-flex shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                  workspaceStatusMeta.className
+        {editingFile ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <FilePath path={editingFile.relativePath} />
+                {isEditDirty && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    {t("mySkills.editor.unsaved")}
+                  </span>
                 )}
+                {frontmatterWarning && (
+                  <span
+                    title={frontmatterWarning}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {t("mySkills.editor.frontmatterWarning")}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {editingFile.editable && isMarkdownFile(editingFile.relativePath) && (
+                  <div className="app-segmented">
+                    <button
+                      type="button"
+                      onClick={() => setEditViewMode("source")}
+                      className={cn(
+                        "app-segmented-button inline-flex items-center gap-1.5 py-1 text-[12px]",
+                        editViewMode === "source" && "app-segmented-button-active"
+                      )}
+                    >
+                      <FileCode2 className="h-3.5 w-3.5" />
+                      {t("mySkills.editor.sourceOnly")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDebouncedPreview(editingFile.draft);
+                        setEditViewMode("split");
+                      }}
+                      className={cn(
+                        "app-segmented-button inline-flex items-center gap-1.5 py-1 text-[12px]",
+                        editViewMode === "split" && "app-segmented-button-active"
+                      )}
+                    >
+                      <Columns2 className="h-3.5 w-3.5" />
+                      {t("mySkills.editor.splitPreview")}
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { void handleOpenExternally(editingFile.relativePath); }}
+                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {t("mySkills.editor.openExternally")}
+                </button>
+                {editingFile.editable && (
+                  <button
+                    type="button"
+                    onClick={() => { void handleSaveEdit(false); }}
+                    disabled={!isEditDirty || savingEdit}
+                    className="app-button-primary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                  >
+                    {savingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    {t("mySkills.editor.save")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => runWithDirtyGuard(() => setEditingFile(null))}
+                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                >
+                  {t("mySkills.editor.exitEdit")}
+                </button>
+              </div>
+            </div>
+
+            {externalConflict && (
+              <div
+                data-testid="external-conflict-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300"
               >
-                {workspaceStatusMeta.label}
-              </span>
-              <span className="truncate text-[12px] text-muted">
-                {workspaceLocalContext.agentDisplayName} ·{" "}
-                <span className="font-mono text-secondary">
-                  {workspaceLocalContext.localSkill.relative_path}
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {t("mySkills.editor.externalModified")}
                 </span>
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {canPullWorkspace && (
-                <button
-                  type="button"
-                  onClick={workspaceLocalContext.onPullFromLibrary}
-                  disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
-                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
-                >
-                  {workspaceLocalContext.pulling ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Download className="h-3 w-3" />
-                  )}
-                  {t("globalWorkspace.localSkills.pull")}
-                </button>
-              )}
-              {canUploadWorkspace && (
-                <button
-                  type="button"
-                  onClick={workspaceLocalContext.onUploadToLibrary}
-                  disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
-                  className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
-                >
-                  {workspaceLocalContext.uploading ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Upload className="h-3 w-3" />
-                  )}
-                  {t("globalWorkspace.localSkills.upload")}
-                </button>
-              )}
-            </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleReloadFromDisk}
+                    className="app-button-secondary h-7 px-2.5 py-0 text-[12px]"
+                  >
+                    {t("mySkills.editor.reloadFromDisk")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { void handleSaveEdit(true); }}
+                    className="app-button-primary h-7 px-2.5 py-0 text-[12px]"
+                  >
+                    {t("mySkills.editor.overwriteDisk")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {frontmatterWarning && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{frontmatterWarning}</span>
+              </div>
+            )}
+
+            {!editingFile.editable ? (
+              <DetailPaper>
+                <DetailEmptyState
+                  icon={editingFile.reason === "too_large" ? FileWarning : Binary}
+                  text={
+                    editingFile.reason === "too_large"
+                      ? t("mySkills.editor.fileTooLarge")
+                      : t("mySkills.detail.fileBinary")
+                  }
+                />
+                <div className="flex justify-center pb-6">
+                  <button
+                    type="button"
+                    onClick={() => { void handleOpenExternally(editingFile.relativePath); }}
+                    className="app-button-secondary h-8 gap-1.5 px-3 py-0 text-[12px]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t("mySkills.editor.openExternally")}
+                  </button>
+                </div>
+              </DetailPaper>
+            ) : editViewMode === "split" && isMarkdownFile(editingFile.relativePath) ? (
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
+                <SkillCodeEditor
+                  value={editingFile.draft}
+                  filePath={editingFile.relativePath}
+                  onChange={(next) =>
+                    setEditingFile((prev) => (prev ? { ...prev, draft: next } : null))
+                  }
+                  onSave={() => { void handleSaveEdit(false); }}
+                />
+                <div className="min-h-[320px] overflow-y-auto rounded-xl border border-border-subtle bg-surface px-6 py-5">
+                  <SkillMarkdown content={debouncedPreview} />
+                </div>
+              </div>
+            ) : (
+              <SkillCodeEditor
+                value={editingFile.draft}
+                filePath={editingFile.relativePath}
+                onChange={(next) =>
+                  setEditingFile((prev) => (prev ? { ...prev, draft: next } : null))
+                }
+                onSave={() => { void handleSaveEdit(false); }}
+              />
+            )}
           </div>
+        ) : (
+          <>
+            {hasWorkspaceDiff && workspaceLocalContext && workspaceStatusMeta && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                      workspaceStatusMeta.className
+                    )}
+                  >
+                    {workspaceStatusMeta.label}
+                  </span>
+                  <span className="truncate text-[12px] text-muted">
+                    {workspaceLocalContext.agentDisplayName} ·{" "}
+                    <span className="font-mono text-secondary">
+                      {workspaceLocalContext.localSkill.relative_path}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {canPullWorkspace && (
+                    <button
+                      type="button"
+                      onClick={workspaceLocalContext.onPullFromLibrary}
+                      disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
+                      className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                    >
+                      {workspaceLocalContext.pulling ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Download className="h-3 w-3" />
+                      )}
+                      {t("globalWorkspace.localSkills.pull")}
+                    </button>
+                  )}
+                  {canUploadWorkspace && (
+                    <button
+                      type="button"
+                      onClick={workspaceLocalContext.onUploadToLibrary}
+                      disabled={workspaceLocalContext.pulling || workspaceLocalContext.uploading}
+                      className="app-button-secondary h-7 gap-1.5 px-2.5 py-0 text-[12px]"
+                    >
+                      {workspaceLocalContext.uploading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Upload className="h-3 w-3" />
+                      )}
+                      {t("globalWorkspace.localSkills.upload")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <SegmentedTabs tabs={tabs} value={contentTab} onChange={setContentTab} />
+              {activeToolbarFilePath && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { void openEditorForPath(activeToolbarFilePath); }}
+                    className="app-button-secondary h-8 gap-1.5 px-2.5 py-0 text-[12px]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    {t("mySkills.editor.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { void handleOpenExternally(activeToolbarFilePath); }}
+                    className="app-button-secondary h-8 gap-1.5 px-2.5 py-0 text-[12px]"
+                    title={t("mySkills.editor.openExternally")}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t("mySkills.editor.openExternally")}
+                  </button>
+                </div>
+              )}
+            </div>
+            {body}
+          </>
         )}
-        <SegmentedTabs className="mb-4" tabs={tabs} value={contentTab} onChange={setContentTab} />
-        {body}
       </DetailSheet>
       <CreatePresetDialog
         open={createPresetOpen}
         subtitle={t("mySkills.detail.createPresetSubtitle", { name: skill.name })}
         onClose={() => setCreatePresetOpen(false)}
         onCreate={handleCreatePreset}
+      />
+      <ConfirmDialog
+        open={discardAction !== null}
+        tone="warning"
+        title={t("mySkills.editor.discardTitle")}
+        message={t("mySkills.editor.discardMessage")}
+        confirmLabel={t("mySkills.editor.discardConfirm")}
+        onClose={() => setDiscardAction(null)}
+        onConfirm={async () => {
+          const action = discardAction;
+          setDiscardAction(null);
+          setEditingFile(null);
+          action?.();
+        }}
+      />
+      <ConfirmDialog
+        open={fileToDelete !== null}
+        title={t("mySkills.detail.deleteFileTitle")}
+        message={t("mySkills.detail.deleteFileConfirm", { path: fileToDelete ?? "" })}
+        onClose={() => setFileToDelete(null)}
+        onConfirm={handleDeleteFile}
+      />
+      <ConfirmDialog
+        open={updateCustomizedOpen}
+        tone="warning"
+        title={t("mySkills.updateActions.customizedUpdateTitle")}
+        message={t("mySkills.updateActions.customizedUpdateMessage", { name: skill.name })}
+        confirmLabel={t("mySkills.updateActions.customizedUpdateConfirm")}
+        secondaryAction={{
+          label: t("mySkills.updateActions.viewMyChanges"),
+          onClick: () => {
+            setUpdateCustomizedOpen(false);
+            setContentTab("local_diff");
+          },
+        }}
+        onClose={() => setUpdateCustomizedOpen(false)}
+        onConfirm={async () => {
+          onRefresh?.();
+        }}
       />
     </>
   );
@@ -1046,7 +1595,15 @@ function SkillFilesView({
   openFileListed,
   fileContent,
   fileFailed,
+  newFileOpen,
+  newFilePath,
+  creatingFile,
+  onNewFileOpenChange,
+  onNewFilePathChange,
+  onCreateFile,
   onOpen,
+  onEditFile,
+  onRequestDeleteFile,
   onRelativeLink,
 }: {
   files: SkillFile[] | null;
@@ -1055,7 +1612,15 @@ function SkillFilesView({
   openFileListed: boolean;
   fileContent: SkillFileContent | null;
   fileFailed: boolean;
+  newFileOpen: boolean;
+  newFilePath: string;
+  creatingFile: boolean;
+  onNewFileOpenChange: (open: boolean) => void;
+  onNewFilePathChange: (value: string) => void;
+  onCreateFile: () => void;
   onOpen: (path: string | null) => void;
+  onEditFile: (path: string) => void;
+  onRequestDeleteFile: (path: string) => void;
   /** Builds the link handler for a document at the given skill-relative path. */
   onRelativeLink: (fromFile: string) => (path: string) => void;
 }) {
@@ -1102,34 +1667,109 @@ function SkillFilesView({
     );
   }
 
-  if (files.length === 0) return <DetailEmptyPaper icon={FileQuestion} text={t("mySkills.detail.noFiles")} />;
-
   return (
-    <div className="app-panel divide-y divide-border-faint shadow-card">
-      {files.map((file) => (
-        <button
-          key={file.relative_path}
-          type="button"
-          onClick={() => onOpen(file.relative_path)}
-          className="flex w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-surface-hover"
-        >
-          {file.executable ? (
-            <SquareTerminal className="h-3.5 w-3.5 shrink-0 text-muted" />
-          ) : (
-            <FileText className="h-3.5 w-3.5 shrink-0 text-muted" />
-          )}
-          <FilePath path={file.relative_path} />
-          {file.executable && (
-            <span
-              className="shrink-0 rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-muted"
-              title={t("mySkills.detail.executableHint")}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!newFileOpen ? (
+          <button
+            type="button"
+            onClick={() => onNewFileOpenChange(true)}
+            className="app-button-secondary h-8 gap-1.5 px-3 py-0 text-[12px]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("mySkills.detail.newFile")}
+          </button>
+        ) : (
+          <form
+            className="flex w-full items-center gap-2 rounded-xl border border-border-subtle bg-surface p-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onCreateFile();
+            }}
+          >
+            <input
+              type="text"
+              value={newFilePath}
+              onChange={(e) => onNewFilePathChange(e.target.value)}
+              placeholder={t("mySkills.detail.newFilePlaceholder")}
+              className="app-input h-8 flex-1 font-mono text-[12px]"
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={!newFilePath.trim() || creatingFile}
+              className="app-button-primary h-8 px-3 py-0 text-[12px]"
             >
-              {t("mySkills.detail.executable")}
-            </span>
-          )}
-          <span className="shrink-0 text-[12px] text-muted tabular-nums">{formatSize(file.size)}</span>
-        </button>
-      ))}
+              {creatingFile ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t("common.create")}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNewFileOpenChange(false)}
+              className="app-button-secondary h-8 px-2.5 py-0 text-[12px]"
+            >
+              {t("common.cancel")}
+            </button>
+          </form>
+        )}
+      </div>
+
+      {files.length === 0 ? (
+        <DetailEmptyPaper icon={FileQuestion} text={t("mySkills.detail.noFiles")} />
+      ) : (
+        <div className="app-panel divide-y divide-border-faint shadow-card">
+          {files.map((file) => {
+            const protectedRootMarker = isRootSkillMarkerPath(file.relative_path);
+            return (
+              <div
+                key={file.relative_path}
+                className="group flex w-full min-w-0 items-center gap-2.5 px-3.5 py-2 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-surface-hover"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpen(file.relative_path)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
+                >
+                  {file.executable ? (
+                    <SquareTerminal className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  )}
+                  <FilePath path={file.relative_path} />
+                </button>
+                {file.executable && (
+                  <span
+                    className="shrink-0 rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium text-muted"
+                    title={t("mySkills.detail.executableHint")}
+                  >
+                    {t("mySkills.detail.executable")}
+                  </span>
+                )}
+                <span className="shrink-0 text-[12px] text-muted tabular-nums">{formatSize(file.size)}</span>
+                <button
+                  type="button"
+                  onClick={() => onEditFile(file.relative_path)}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-active hover:text-secondary"
+                  title={t("mySkills.editor.edit")}
+                  aria-label={`${t("mySkills.editor.edit")} ${file.relative_path}`}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                {!protectedRootMarker && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestDeleteFile(file.relative_path)}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-bg hover:text-danger"
+                    title={t("common.delete")}
+                    aria-label={`${t("common.delete")} ${file.relative_path}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

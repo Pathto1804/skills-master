@@ -12,6 +12,10 @@ interface Props {
   /** Keep the dialog up while the confirmed action runs (closing would not
    *  stop it). Only for actions that always finish, like a clone. */
   lockWhileRunning?: boolean;
+  secondaryAction?: {
+    label: string;
+    onClick: () => void;
+  };
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }
@@ -24,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel,
   tone = "danger",
   lockWhileRunning = false,
+  secondaryAction,
   onClose,
   onConfirm,
 }: Props) {
@@ -90,6 +95,16 @@ export function ConfirmDialog({
         ) : null}
 
         <div className="flex justify-end gap-2">
+          {secondaryAction && (
+            <button
+              type="button"
+              onClick={secondaryAction.onClick}
+              disabled={loading}
+              className="mr-auto px-3 py-1.5 rounded-lg text-[13px] font-medium text-accent-light hover:bg-surface-hover transition-colors outline-none disabled:opacity-50"
+            >
+              {secondaryAction.label}
+            </button>
+          )}
           <button
             onClick={close}
             disabled={locked}

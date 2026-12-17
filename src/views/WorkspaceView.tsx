@@ -385,6 +385,8 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
     setSkillToDelete,
     pendingRemoval,
     setPendingRemoval,
+    customizedUpdateConfirm,
+    setCustomizedUpdateConfirm,
     canRefresh,
     refreshLabel,
     handleCheckUpdate,
@@ -1205,7 +1207,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         refreshLabel={selectedManagedSkill ? refreshLabel(selectedManagedSkill) : undefined}
         updating={!!selectedManagedSkill && updatingSkillId === selectedManagedSkill.id}
         checking={!!selectedManagedSkill && checkingSkillId === selectedManagedSkill.id}
-        onRefresh={selectedManagedSkill ? () => { void handleRefreshSkill(selectedManagedSkill); } : undefined}
+        onRefresh={selectedManagedSkill ? () => { void handleRefreshSkill(selectedManagedSkill, undefined, true); } : undefined}
         onCheckUpdate={selectedManagedSkill ? () => { void handleCheckUpdate(selectedManagedSkill); } : undefined}
         onRelinkSource={selectedManagedSkill ? () => { void handleRelinkSource(selectedManagedSkill); } : undefined}
         onDetachSource={selectedManagedSkill ? () => { void handleDetachSource(selectedManagedSkill); } : undefined}
@@ -1337,6 +1339,24 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         confirmLabel={t("common.delete")}
         onClose={() => setBatchDeleteConfirm(false)}
         onConfirm={handleBatchDeleteLocal}
+      />
+
+      <ConfirmDialog
+        open={customizedUpdateConfirm !== null}
+        tone="warning"
+        title={t("mySkills.updateActions.customizedUpdateTitle")}
+        message={t("mySkills.updateActions.customizedUpdateMessage", {
+          name: customizedUpdateConfirm?.name ?? "",
+        })}
+        confirmLabel={t("mySkills.updateActions.customizedUpdateConfirm")}
+        onClose={() => setCustomizedUpdateConfirm(null)}
+        onConfirm={async () => {
+          const target = customizedUpdateConfirm;
+          setCustomizedUpdateConfirm(null);
+          if (target) {
+            await handleRefreshSkill(target, undefined, true);
+          }
+        }}
       />
 
       <ConfirmDialog

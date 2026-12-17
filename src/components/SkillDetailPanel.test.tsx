@@ -11,6 +11,7 @@ const appMocks = vi.hoisted(() => ({
   refreshPresets: vi.fn(async () => {}),
   refreshTools: vi.fn(async () => {}),
   refreshProjects: vi.fn(async () => {}),
+  eventHandlers: new Map<string, () => void>(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -18,6 +19,14 @@ vi.mock("react-i18next", () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts ? `${key}${JSON.stringify(opts)}` : key,
     i18n: { language: "en" },
+  }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: () => void) => {
+    appMocks.eventHandlers.set(event, cb);
+    return () => {
+      appMocks.eventHandlers.delete(event);
+    };
   }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -28,6 +37,36 @@ vi.mock("../lib/tauri", () => ({
   getGlobalLocalSkillDocument: vi.fn(() => new Promise(() => {})),
   listSkillFiles: vi.fn(() => new Promise(() => {})),
   readSkillFile: vi.fn(() => new Promise(() => {})),
+  readSkillFileForEdit: vi.fn(async (_id: string, path: string) => ({
+    relative_path: path,
+    content: "# Initial\n",
+    file_hash: "hash-1",
+    line_ending: "lf",
+    editable: true,
+    reason: null,
+  })),
+  writeSkillFile: vi.fn(async (_id: string, path: string) => ({
+    relative_path: path,
+    file_hash: "hash-2",
+    frontmatter_warning: null,
+    skill,
+  })),
+  createSkillFile: vi.fn(async (_id: string, path: string) => ({
+    relative_path: path,
+    file_hash: "hash-new",
+    frontmatter_warning: null,
+    skill,
+  })),
+  deleteSkillFile: vi.fn(async () => {}),
+  openSkillFileExternally: vi.fn(async () => {}),
+  getSkillLocalDiff: vi.fn(async () => ({
+    skill_id: "demo",
+    has_baseline: true,
+    is_customized: true,
+    entries: [],
+    truncated: false,
+  })),
+  resetSkillToBaseline: vi.fn(async () => skill),
   revealSkillFolder: vi.fn(() => Promise.resolve()),
   syncSkillToTool: vi.fn(async () => {}),
   unsyncSkillFromTool: vi.fn(async () => {}),
@@ -57,6 +96,31 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("./SkillSourceDiffViewer", () => ({
   SkillSourceDiffViewer: ({ entries }: { entries: { relative_path: string }[] }) => (
     <div data-testid="diff">{entries.map((e) => e.relative_path).join(",")}</div>
+  ),
+}));
+vi.mock("./SkillCodeEditor", () => ({
+  SkillCodeEditor: ({
+    value,
+    onChange,
+    onSave,
+  }: {
+    value: string;
+    onChange: (next: string) => void;
+    onSave?: () => void;
+  }) => (
+    <div>
+      <textarea
+        data-testid="mock-code-editor"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button type="button" data-testid="mock-code-save" onClick={() => onSave?.()} />
+    </div>
+  ),
+}));
+vi.mock("./SkillLocalDiffEditor", () => ({
+  SkillLocalDiffEditor: ({ skill }: { skill: ManagedSkill }) => (
+    <div data-testid="mock-local-diff-editor">{skill.id}</div>
   ),
 }));
 vi.mock("./DocumentDiffViewer", () => ({
@@ -462,5 +526,165 @@ describe("SkillDetailPanel source loading", () => {
     await renderPanel({ ...gitSkill, update_status: "source_gone" });
     expect(document.body.textContent).toContain("mySkills.updateStatus.sourceGone");
     expect(document.body.textContent).not.toContain("mySkills.updateActions.alreadyUpToDate");
+  });
+});
+
+describe("SkillDetailPanel local editing, my changes, and guards", () => {
+  it("shows Customized badge and My Changes tab only when customized", async () => {
+    await renderPanel({ ...gitSkill, customized: false });
+    expect(document.body.textContent).not.toContain("mySkills.customizedBadge");
+    expect(document.body.textContent).not.toContain("mySkills.docTabs.myChanges");
+
+    await renderPanel({ ...gitSkill, customized: true, has_baseline: true });
+    expect(document.body.textContent).toContain("mySkills.customizedBadge");
+    expect(document.body.textContent).toContain("mySkills.docTabs.myChanges");
+
+    await act(async () => tab("mySkills.docTabs.myChanges").click());
+    expect(document.body.querySelector("[data-testid=mock-local-diff-editor]")?.textContent).toBe("demo");
+  });
+
+  it("hides aside in edit mode, intercepts dirty exit, and shows external modification banner", async () => {
+    vi.mocked(api.getSkillDocument).mockResolvedValueOnce({
+      skill_id: "demo",
+      filename: "SKILL.md",
+      content: "# Initial\n",
+      central_path: "/fixture/demo",
+    });
+    await renderPanel(gitSkill);
+    expect(document.body.querySelector("aside")).not.toBeNull();
+
+    const editBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.editor.edit")
+    );
+    await act(async () => editBtn!.click());
+
+    expect(document.body.querySelector("aside")).toBeNull();
+    const editor = document.body.querySelector<HTMLTextAreaElement>("[data-testid=mock-code-editor]")!;
+    expect(editor).not.toBeNull();
+
+    // Make dirty via input change (React simulated input)
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(editor, "# Modified locally\n");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("mySkills.editor.unsaved");
+
+    // Simulate external disk change while dirty
+    vi.mocked(api.readSkillFileForEdit).mockResolvedValueOnce({
+      relative_path: "SKILL.md",
+      content: "# External change\n",
+      file_hash: "hash-ext",
+      line_ending: "lf",
+      editable: true,
+      reason: null,
+    });
+    await act(async () => {
+      appMocks.eventHandlers.get("app-files-changed")?.();
+    });
+    expect(document.body.querySelector("[data-testid=external-conflict-banner]")).not.toBeNull();
+
+    // Overwrite disk with current content
+    const overwriteBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.editor.overwriteDisk")
+    );
+    await act(async () => overwriteBtn!.click());
+    expect(api.writeSkillFile).toHaveBeenCalledWith(
+      "demo",
+      "SKILL.md",
+      "# Modified locally\n",
+      "hash-1",
+      true
+    );
+
+    // Dirty again -> exit edit triggers discard confirm
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(editor, "# Another unsaved edit\n");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const exitBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.editor.exitEdit")
+    );
+    await act(async () => exitBtn!.click());
+    expect(document.body.textContent).toContain("mySkills.editor.discardTitle");
+
+    const discardBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "mySkills.editor.discardConfirm"
+    );
+    await act(async () => discardBtn!.click());
+    expect(document.body.querySelector("aside")).not.toBeNull();
+  });
+
+  it("protects root SKILL.md from deletion in Files tab while allowing auxiliary file create/delete", async () => {
+    vi.mocked(api.listSkillFiles).mockResolvedValue([
+      { relative_path: "SKILL.md", size: 10, executable: false },
+      { relative_path: "references/notes.md", size: 12, executable: false },
+    ]);
+    await renderPanel(gitSkill);
+    await act(async () => tab("mySkills.docTabs.files").click());
+
+    expect(
+      document.body.querySelector('button[aria-label="common.delete SKILL.md"]')
+    ).toBeNull();
+    const deleteAux = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="common.delete references/notes.md"]'
+    );
+    expect(deleteAux).not.toBeNull();
+
+    await act(async () => deleteAux!.click());
+    expect(document.body.textContent).toContain("mySkills.detail.deleteFileTitle");
+    const confirmDelete = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "common.delete"
+    );
+    await act(async () => confirmDelete!.click());
+    expect(api.deleteSkillFile).toHaveBeenCalledWith("demo", "references/notes.md");
+
+    const newFileBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.detail.newFile")
+    );
+    await act(async () => newFileBtn!.click());
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[placeholder="mySkills.detail.newFilePlaceholder"]'
+    )!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "references/guide.md");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const createBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "common.create"
+    );
+    await act(async () => createBtn!.click());
+    expect(api.createSkillFile).toHaveBeenCalledWith("demo", "references/guide.md", "");
+  });
+
+  it("prompts confirmation before manual update on a customized skill and offers jump to My Changes", async () => {
+    const onRefresh = vi.fn();
+    await act(async () =>
+      root.render(
+        <SkillDetailPanel
+          skill={{ ...gitSkill, update_status: "update_available", customized: true }}
+          onClose={() => {}}
+          tools={tools}
+          presets={presets}
+          canRefresh
+          onRefresh={onRefresh}
+        />
+      )
+    );
+
+    const updateBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.updateActions.update")
+    );
+    await act(async () => updateBtn!.click());
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("mySkills.updateActions.customizedUpdateTitle");
+
+    const viewChangesBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "mySkills.updateActions.viewMyChanges"
+    );
+    await act(async () => viewChangesBtn!.click());
+    expect(document.body.querySelector("[data-testid=mock-local-diff-editor]")).not.toBeNull();
   });
 });

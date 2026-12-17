@@ -330,6 +330,7 @@
     "sourceRevision": "Revision",
     "docTabs": {
       "local": "Local",
+      "myChanges": "My Changes",
       "agentCopy": "Agent Copy",
       "localDiff": "Local vs. Library",
       "diff": "Diff",
@@ -392,7 +393,11 @@
       "alreadyUpToDate": "Skill content unchanged (version synced)",
       "removalTitle": "This update removes files",
       "removalMessage": "Updating {{name}} will remove {{count}} file(s) that the new version does not have. If any of them are yours, move them somewhere outside the skill folder first — nothing has changed yet.",
-      "removalConfirm": "Update anyway"
+      "removalConfirm": "Update anyway",
+      "customizedUpdateTitle": "Overwrite local customizations?",
+      "customizedUpdateMessage": "\"{{name}}\" has local edits against its baseline. Updating now will overwrite those edits and reset the baseline to the upstream version.",
+      "customizedUpdateConfirm": "Overwrite & update",
+      "viewMyChanges": "View My Changes"
     },
     "gitConfigEntry": "Sync Config",
     "filters": {
@@ -491,6 +496,8 @@
       "undoRemove": "Click to keep this tag"
     },
     "batchHeldBack": "{{count}} skill(s) were left alone — updating them would remove files ({{names}}). Update them one at a time to see what.",
+    "batchSkippedCustomized": "Skipped {{count}} customized skill(s) ({{names}}) to protect local edits.",
+    "customizedBadge": "Customized",
     "batchManagePresets": "Presets ({{count}})",
     "batchPresetsUpdated": "Updated presets for {{count}} skill(s)",
     "batchPresetDialog": {
@@ -540,7 +547,43 @@
       "executable": "exec",
       "executableHint": "Executable file",
       "location": "Location",
-      "lastCheckedLabel": "Last checked"
+      "lastCheckedLabel": "Last checked",
+      "newFile": "New file",
+      "newFilePlaceholder": "references/notes.md",
+      "deleteFileTitle": "Delete file",
+      "deleteFileConfirm": "Delete \"{{path}}\" from this skill?",
+      "fileDeleted": "Deleted {{path}}"
+    },
+    "editor": {
+      "edit": "Edit",
+      "openExternally": "Open externally",
+      "save": "Save",
+      "exitEdit": "Done",
+      "saved": "Saved changes",
+      "unsaved": "Unsaved",
+      "sourceOnly": "Source",
+      "splitPreview": "Split Preview",
+      "frontmatterWarning": "Frontmatter warning",
+      "externalModified": "This file was modified externally on disk.",
+      "reloadFromDisk": "Reload from disk",
+      "overwriteDisk": "Overwrite with current content",
+      "fileTooLarge": "This file exceeds the 1 MB in-app editing limit.",
+      "discardTitle": "Discard unsaved changes?",
+      "discardMessage": "You have unsaved edits in this file. Leaving now will discard them.",
+      "discardConfirm": "Discard changes"
+    },
+    "localDiff": {
+      "unified": "Unified",
+      "split": "Split",
+      "truncated": "Showing the first {{count}} changed files.",
+      "revertHunk": "Revert hunk",
+      "revertFile": "Revert this file",
+      "revertAll": "Reset skill to baseline",
+      "revertAllTitle": "Reset skill to baseline?",
+      "revertAllConfirm": "Restore every file in \"{{name}}\" back to its baseline snapshot? Local edits and added files will be discarded.",
+      "fileReverted": "Reverted {{path}} to baseline",
+      "skillReverted": "Reset skill to baseline",
+      "noChanges": "No local changes against baseline"
     }
   },
   "install": {
