@@ -29,11 +29,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
+      - name: Exclude build paths from Windows Defender
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, "$env:USERPROFILE\.cargo") |
+            Where-Object { $_ } |
+            Select-Object -Unique
+          foreach ($p in $paths) {
+            Add-MpPreference -ExclusionPath $p
+          }
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
 
       - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
 
@@ -51,11 +62,11 @@ jobs:
         continue-on-error: true
         run: taskkill /f /im vctip.exe
 
-  # macOS covers Apple-specific code paths; deferred off default PR blocking
-  # checks due to GitHub Actions macOS arm64 runner capacity queueing (and
-  # this Fork only ships Windows/Linux releases per [Fork-007]).
+  # macOS covers Apple-specific code paths; runs only on manual workflow_dispatch
+  # or PRs labeled `run-macos` to avoid GitHub Actions macOS arm64 runner queue
+  # timeouts on push: main (and this Fork only ships Windows/Linux releases per [Fork-007]).
   macos-tests:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-macos')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos'))
     runs-on: macos-latest
     name: Rust tests (macOS)
 
@@ -67,7 +78,7 @@ jobs:
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
 
       - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
 
@@ -90,14 +101,14 @@ jobs:
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
 
       - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
 
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \

@@ -205,7 +205,7 @@ npm run cli -- --help
      - `chore/<topic>` / `docs/<topic>`：依赖、工具链、CodeWiki 或文档更新
      - `sync/upstream-<tag-or-date>`：同步上游版本专用分支（与自研改动隔离）
 3. **按风险分流的合入路径**：
-   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（Linux + Windows；macOS 于 `main` 合并后、手动触发或PR 携带 `run-macos` 标签时运行）与 `.github/workflows/frontend.yml` 通过后合并。
+   - **涉及 `src-tauri/**`（跨平台 Rust / Windows-macOS 差异）或中大型重构**：推送分支到 `origin` → 在个人 Fork 内创建 PR（`gh pr create --repo Pathto1804/skills-master`）→ 待 `.github/workflows/test.yml`（Linux + Windows；macOS 仅在手动 `workflow_dispatch` 或 PR 携带 `run-macos` 标签时运行，不再随每次 `push: main` 自动触发）与 `.github/workflows/frontend.yml` 通过后合并。
    - **纯文档、纯前端小改或配置微调**（本地 `npm run lint && npm test && npm run build` 已完整覆盖）：本地验证通过后可直接合并回 `main` 并 `git push origin main`，无需走 Web PR 流程。
 4. **合并策略**：
    - **Fork 自研分支**：优先使用 `Squash and Merge`（或整理为少量语义化原子提交后合并），保持线性清晰历史，便于日后排查上游同步冲突与单次 `revert`。
@@ -213,4 +213,6 @@ npm run cli -- --help
 5. **上游同步冲突与发版规则**：
    - 在 `sync/upstream-*` 分支解决合并冲突时：5 个版本文件中的 Fork 版本号字段与 `CHANGELOG.md` / `CHANGELOG-zh.md` 一律保留 Fork 侧（`--ours`）；依赖变更正常合并；`migrations.rs` 与协议常量沿用上游；合并后同步更新本文顶部上游基线，并在下一个 Fork 版本的 `Developer & Governance` 中记录 `Synced upstream Skills Manager vA.B.C`。
    - 改动须在同一分支同步更新 `codewiki/`（见 §2.2）。
-   - 发版准备统一在 `chore/release-vX.Y.Z` 分支执行 `npm run release:prepare`，手写两份 CHANGELOG 后通过 Fork 内 PR 合入 `main`，再在 `main` 打 annotated tag `vX.Y.Z` 并经用户授权推送（`git push origin vX.Y.Z`）触发 `.github/workflows/release.yml`。
+   - 发版准备统一在 `chore/release-vX.Y.Z` 分支执行 `npm run release:prepare`，手写两份 CHANGELOG 后通过 Fork 内 PR 合入 `main`，再经用户授权通过以下任一方式触发 `.github/workflows/release.yml`：
+     - **推荐路径（`workflow_dispatch` on `main`，命中并保存跨版本 Release 缓存）**：在 `main` 分支触发 `workflow_dispatch` 并传入 `release_tag=vX.Y.Z`（前置门禁校验通过后自动在已验证 `GITHUB_SHA` 上创建并推送 annotated tag `vX.Y.Z`、执行双平台构建与验签并公开 Release）；若 `release_tag` 留空则执行不建 tag、不建 Release 的双平台干跑并预热 `main` 缓存。
+     - **兼容路径（`push: tags`）**：在 `main` 本地打 annotated tag `vX.Y.Z` 并定向推送（`git push origin vX.Y.Z`），以只读方式复用 `main` 上已预热的 Release 缓存。

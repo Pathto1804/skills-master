@@ -5,12 +5,87 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish from main (e.g. v0.1.3). Leave empty for a dry-run build & cache warmup.'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
 
 jobs:
+  # Fast-fail release gate: validates version/changelog consistency before
+  # spinning up Windows/Linux runners, and creates the annotated tag on main
+  # when triggered via workflow_dispatch with a release_tag.
+  prepare:
+    runs-on: ubuntu-latest
+    name: Prepare release
+    outputs:
+      is_release: ${{ steps.ctx.outputs.is_release }}
+      effective_tag: ${{ steps.ctx.outputs.effective_tag }}
+      sha: ${{ steps.ctx.outputs.sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Validate release gate and resolve tag
+        id: ctx
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          INPUT_TAG=$(printf '%s' "${INPUT_RELEASE_TAG}" | xargs)
+
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            EFFECTIVE_TAG="${{ github.ref_name }}"
+            IS_RELEASE="true"
+            npm run release:check -- --tag "${EFFECTIVE_TAG}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            if [[ "${{ github.ref }}" != "refs/heads/main" ]]; then
+              echo "ERROR: Formal workflow_dispatch release must run from refs/heads/main (got ${{ github.ref }})." >&2
+              exit 1
+            fi
+            npm run release:check -- --tag "${INPUT_TAG}"
+            if git rev-parse -q --verify "refs/tags/${INPUT_TAG}" >/dev/null; then
+              echo "ERROR: Tag ${INPUT_TAG} already exists locally." >&2
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/${INPUT_TAG}" >/dev/null 2>&1; then
+              echo "ERROR: Tag ${INPUT_TAG} already exists on origin." >&2
+              exit 1
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${INPUT_TAG}" -m "Release ${INPUT_TAG}" "${GITHUB_SHA}"
+            # Pushing with the default GITHUB_TOKEN does not recursively trigger on: push: tags.
+            git push origin "refs/tags/${INPUT_TAG}"
+            EFFECTIVE_TAG="${INPUT_TAG}"
+            IS_RELEASE="true"
+          else
+            npm run release:check
+            EFFECTIVE_TAG=""
+            IS_RELEASE="false"
+          fi
+
+          {
+            echo "is_release=${IS_RELEASE}"
+            echo "effective_tag=${EFFECTIVE_TAG}"
+            echo "sha=${GITHUB_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +105,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
+
+      - name: Exclude build paths from Windows Defender
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, "$env:USERPROFILE\.cargo") |
+            Where-Object { $_ } |
+            Select-Object -Unique
+          foreach ($p in $paths) {
+            Add-MpPreference -ExclusionPath $p
+          }
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -44,21 +132,19 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri
-          # Restore-only: the post-build cache *save* on Windows intermittently
-          # fails (a lingering vctip.exe locks files in target/ while tar/zstd
-          # packs the cache), marking an otherwise-successful release job red.
-          # Release builds run rarely, so skipping the save avoids the false
-          # failure at negligible cost. See v1.22.3 Windows-x64 run.
-          save-if: false
+          shared-key: release-${{ matrix.label }}
+          # Save release caches when running on main (workflow_dispatch warmup or release).
+          # Tag-triggered builds (refs/tags/v*) stay restore-only and read the warm cache from main.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux system dependencies
         if: startsWith(matrix.platform, 'ubuntu-')
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -66,32 +152,14 @@ jobs:
             xdg-utils
 
       - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Verify release version & metadata
-        shell: bash
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            npm run release:check -- --tag "${{ github.ref_name }}"
-          else
-            npm run release:check
-          fi
-
-      - name: Windows smoke check
-        if: matrix.platform == 'windows-latest'
-        run: cargo check --manifest-path src-tauri/Cargo.toml
-
-      - name: Build CLI binary
-        run: >-
-          cargo build --release
-          --manifest-path src-tauri/Cargo.toml
-          --bin skills-master-cli
-          --target ${{ matrix.target }}
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Extract changelog for current version
+        if: needs.prepare.outputs.is_release == 'true'
         id: changelog
         shell: bash
         run: |
+          set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           BODY_EN=$(sed -n "/^## \[${VERSION}\]/,/^## \[/{ /^## \[${VERSION}\]/d; /^## \[/d; p; }" CHANGELOG.md | awk -f scripts/strip-empty-sections.awk)
           BODY_ZH=$(sed -n "/^## \[${VERSION}\]/,/^## \[/{ /^## \[${VERSION}\]/d; /^## \[/d; p; }" CHANGELOG-zh.md | awk -f scripts/strip-empty-sections.awk)
@@ -99,7 +167,7 @@ jobs:
           RELEASE_DATE=$(grep -m1 "^## \[${VERSION}\] - " CHANGELOG.md | sed -E "s/^## \[${VERSION}\] - ([0-9-]+).*/\1/")
           if [ -z "$RELEASE_DATE" ]; then RELEASE_DATE=$(date -u +%Y-%m-%d); fi
           # Previous Fork tag strictly older than CUR_TAG in version order.
-          CUR_TAG="v${VERSION}"
+          CUR_TAG="${{ needs.prepare.outputs.effective_tag }}"
           PREV_TAG=$(
             (git tag --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$CUR_TAG" || true; echo "$CUR_TAG") \
               | sort -V \
@@ -117,7 +185,7 @@ jobs:
           fi
           {
             echo "body<<EOF"
-            echo "## Skills Master ${{ github.ref_name }}"
+            echo "## Skills Master ${CUR_TAG}"
             echo ""
             echo "发布日期：\`${RELEASE_DATE}\`"
             echo "${RANGE_LINE}"
@@ -153,23 +221,60 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build with Tauri
+      # Tauri build injects `--features tauri/custom-protocol --bins`, compiling both
+      # the desktop app and skills-master-cli in a single Cargo release invocation.
+      - name: Build with Tauri (release)
+        if: needs.prepare.outputs.is_release == 'true'
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'Skills Master v__VERSION__'
+          tagName: ${{ needs.prepare.outputs.effective_tag }}
+          releaseName: 'Skills Master ${{ needs.prepare.outputs.effective_tag }}'
           releaseBody: ${{ steps.changelog.outputs.body }}
           releaseDraft: true
           prerelease: false
           updaterJsonKeepUniversal: true
           args: --target ${{ matrix.target }}
 
+      - name: Build with Tauri (dry-run)
+        if: needs.prepare.outputs.is_release != 'true'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --target ${{ matrix.target }}
+
+      - name: Verify CLI binary and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED_VERSION=$(node -p "require('./package.json').version")
+          if [[ "${{ matrix.platform }}" == "windows-latest" ]]; then
+            CLI_PATH="src-tauri/target/${{ matrix.target }}/release/skills-master-cli.exe"
+          else
+            CLI_PATH="src-tauri/target/${{ matrix.target }}/release/skills-master-cli"
+          fi
+          if [[ ! -f "$CLI_PATH" ]]; then
+            echo "ERROR: Expected CLI binary not found at $CLI_PATH" >&2
+            exit 1
+          fi
+          if [[ "${{ matrix.platform }}" != "windows-latest" && ! -x "$CLI_PATH" ]]; then
+            echo "ERROR: CLI binary at $CLI_PATH is not executable" >&2
+            exit 1
+          fi
+          CLI_VERSION_OUTPUT=$("$CLI_PATH" --version)
+          echo "CLI --version output: $CLI_VERSION_OUTPUT"
+          if [[ "$CLI_VERSION_OUTPUT" != *"$EXPECTED_VERSION"* ]]; then
+            echo "ERROR: CLI --version output '$CLI_VERSION_OUTPUT' does not contain expected version '$EXPECTED_VERSION'" >&2
+            exit 1
+          fi
+
       - name: Upload CLI binary to draft release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: needs.prepare.outputs.is_release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -184,13 +289,20 @@ jobs:
           fi
           CLI_UPLOAD="$RUNNER_TEMP/$CLI_ASSET"
           cp "$CLI_PATH" "$CLI_UPLOAD"
-          gh release upload "${{ github.ref_name }}" \
+          gh release upload "${{ needs.prepare.outputs.effective_tag }}" \
             --repo "${{ github.repository }}" \
             "$CLI_UPLOAD" --clobber
 
+      # vctip.exe (VC++ telemetry) lingers after cl.exe and locks files in
+      # target/, which intermittently breaks the post-job cache save on Windows.
+      - name: Kill VC telemetry before cache save
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        run: taskkill /f /im vctip.exe
+
   verify-updater-assets:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare, build]
+    if: needs.prepare.outputs.is_release == 'true'
     runs-on: ubuntu-latest
     name: Verify updater assets
     steps:
@@ -198,7 +310,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.prepare.outputs.effective_tag }}
         run: |
           set -euo pipefail
 
@@ -263,19 +375,21 @@ jobs:
           echo "Updater assets validation passed"
 
   publish-release:
-    needs: [build, verify-updater-assets]
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare, build, verify-updater-assets]
+    if: needs.prepare.outputs.is_release == 'true'
     runs-on: ubuntu-latest
     name: Publish release
     steps:
       # Every platform built, signed and verified by this point, so this is the
       # step that actually makes the release visible to users.
+      # If build or verify-updater-assets fails, this job does not run; delete the
+      # unpublished draft release & tag (or patch forward per AGENTS.md §4.8).
       - name: Publish the verified draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release edit "${{ github.ref_name }}" \
+          gh release edit "${{ needs.prepare.outputs.effective_tag }}" \
             --repo "${{ github.repository }}" \
             --draft=false
-          echo "Published ${{ github.ref_name }}"
+          echo "Published ${{ needs.prepare.outputs.effective_tag }}"
