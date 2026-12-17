@@ -11,6 +11,11 @@ on:
       - 'src-tauri/**'
       - '.github/workflows/test.yml'
   workflow_dispatch:
+  # Weekly macOS compatibility sweep: keeps Apple-specific Rust paths from
+  # silently rotting without restoring macOS releases ([Fork-007]/[Fork-017]).
+  # Non-round-hour UTC Monday to dodge the top-of-hour scheduling peak.
+  schedule:
+    - cron: '17 3 * * 1'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -21,7 +26,9 @@ permissions:
 
 jobs:
   # Windows covers cfg(windows) paths (symlink/junction sync, removal).
+  # Skipped on schedule: the weekly sweep runs macOS only.
   windows-tests:
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     name: Rust tests (Windows)
 
@@ -62,13 +69,15 @@ jobs:
         continue-on-error: true
         run: taskkill /f /im vctip.exe
 
-  # macOS covers Apple-specific code paths; runs only on manual workflow_dispatch
-  # or PRs labeled `run-macos` to avoid GitHub Actions macOS arm64 runner queue
-  # timeouts on push: main (and this Fork only ships Windows/Linux releases per [Fork-007]).
+  # macOS covers Apple-specific code paths; runs on the weekly scheduled sweep,
+  # manual workflow_dispatch, or PRs labeled `run-macos` to avoid GitHub Actions
+  # macOS arm64 runner queue timeouts on push: main (and this Fork only ships
+  # Windows/Linux releases per [Fork-007]).
   macos-tests:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos'))
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos'))
     runs-on: macos-latest
     name: Rust tests (macOS)
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -89,7 +98,9 @@ jobs:
   # vendored libdbus build, symlink handling on ext4), and it was otherwise
   # only compiled by the release workflow at tag time. Run the tests here too,
   # so a Linux-only break shows up on the pull request.
+  # Skipped on schedule: the weekly sweep runs macOS only.
   linux-tests:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-22.04
     name: Rust tests (Linux)
 
