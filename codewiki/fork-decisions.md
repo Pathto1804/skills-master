@@ -271,3 +271,25 @@
   - 未来如确需恢复 macOS 发版，有两条路径：① 无公证 ad-hoc 签名版（用户需手动绕过 Gatekeeper，体验差）；② 配置 6 个 Apple Secrets（`APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）恢复 Developer ID 签名与公证版。
 - **回滚方案**：改动仅涉及单个工作流与文档，无数据/协议副作用，可直接 `git revert` 对应提交。
 - **影响文件**：`.github/workflows/test.yml`、`AGENTS.md`、`codewiki/fork-decisions.md`、`codewiki/specs/macos-weekly-compat-check.md`。
+
+---
+
+## [Fork-018] 2026-12-17 — 技能本地基线快照、内置 CodeMirror 6 编辑与全路径防覆盖守卫（Phase 1 已落地）
+
+- **状态**：`accepted`（Phase 1 已于 `feat/local-skill-editing-and-baselines` 分支落地，依据 [codewiki/specs/local-skill-editing-and-three-way-merge.md](./specs/local-skill-editing-and-three-way-merge.md)；Phase 2 `core/skill_merge.rs` 与 `SkillMergeReview.tsx` 三方合并流待独立分支 `feat/skill-three-way-merge` 推进）
+- **背景**：此前应用对上游安装技能仅支持只读浏览与整目录替换式更新，用户无法在应用内编辑技能或管理辅助文件，且自动更新/批量更新/CLI 更新无法识别本地微调，存在静默覆盖风险；同时直接修改库内文件缺少相对上游版本的基线追踪与逐块（Hunk）还原能力。
+- **决策**：
+  1. **纯本机双版本快照（`core/baseline.rs`）与零协议破坏（`[Fork-009]`）**：
+     - 基线快照落盘于 `<base_dir>/baselines/<skill_id>/` 与 `<skill_id>.hash`（`{ exact_hash, eol_hash }`），完全独立于 `skills/` 与 `skills/.git` 备份库，随 `central_repo` 搬迁自动跟随；SQLite `LATEST_VERSION = 9`、`SCHEMA_VERSION = 1` 与 `MERGE_PROTOCOL_VERSION = 2` 保持零变更；
+     - 安装（含 CLI / GUI / 批量导入 / `install_site_skill_dir`）、常规更新/重导入/重链时自动写入/刷新基线，删除技能时清理；无基线存量技能在首次应用内编辑/新建/删除文件前自动锚定基线；
+     - `is_skill_customized` 复用 `content_hash::hash_directory_reusing` 内存 stamp 缓存与 `hash_directory_eol_insensitive` 决胜消除 Windows CRLF/LF 误报；`local_source_status` 存在基线时对比源目录与基线而非当前库副本；支持单文件还原与 `staged_path_for`/`swap_skill_directory` 原子全量还原（同步更新 `content_hash`、`.skills-manager/`、`mute_self_writes` 与 `resync_copy_targets`）。
+  2. **安全内置编辑与外部编辑协同（`core/skill_editor.rs`）**：
+     - 经 `path_guard::is_path_safe` 与逐段便携名称校验禁止路径穿越与符号链接逃逸；二进制或 `>1 MB` 文件只读并引导 `open_skill_file_externally` 系统默认打开；禁止删除根级 `SKILL.md`/`skill.md`；
+     - 读写严格保真原文件 `CRLF`/`LF` 换行符；`write_skill_file` 校验磁盘 `expected_hash`（冲突返回 `CONFLICT_EXTERNAL_MODIFIED` 支持重载或强制覆盖）；写入根级 `SKILL.md`/`skill.md` 校验 YAML Frontmatter（非法仅返回 `frontmatter_warning` 不阻断保存，合法则同步 `description` 到 SQLite 与 `.skills-manager/`）。
+  3. **全路径防覆盖守卫与 CLI 契约**：
+     - 后台 `skill_auto_updater`、前端/后端 `batch_update_skills`（新增 `skipped_customized: Vec<String>`）及 CLI `skills update`（未传 `--force`）对已微调技能自动跳过（单技能 CLI 返回非零退出码，`--all` 跳过并汇总）；Phase 1 桌面端手动点击「更新」已微调技能弹出二次确认框并附「查看我的改动」快捷入口；
+     - `skills-master-cli` 升级 `skills list`/`status`（输出 `customized`、`has_baseline`），新增 `skills diff <ref>`（标准 unified diff 与 `--json`）、`skills reset <ref> [--file <path>] --yes` 与 `skills update --force`。
+  4. **桌面端 CodeMirror 6 + `@codemirror/merge` 交互（`src/`）**：
+     - 新增授权按需组合 `@codemirror/{state,view,commands,language,search,lang-markdown,merge}`（Rust 后端零新增 crate）；`src/index.css` 语义 CSS 变量适配亮/暗模式并通过 `check-ui-spec.mjs`；
+     - `DetailSheet` 新增 `fullWidth` 支撑编辑器全宽及 `SkillCodeEditor`（源码 / 150ms 防抖左编右预览、未保存离开拦截、`app-files-changed` 自动刷新与外部修改冲突条）与 `SkillLocalDiffEditor`（Unified / Split 一键切换、词级高亮、单 Hunk 还原、就地保存、单文件及全量还原）；`MySkills` 增加卡片 `已微调` 徽章、条件筛选芯片及批量跳过提示。
+- **影响文件**：`package.json`、`package-lock.json`、`src/{index.css,lib/tauri.ts,context/{ThemeContext,AppContext}.tsx,hooks/useSkillDetailActions.tsx,components/{DetailSheet,ConfirmDialog,SkillCodeEditor,SkillLocalDiffEditor,SkillDetailPanel}.tsx,views/{MySkills,PresetDetail,WorkspaceView}.tsx,i18n/{en,zh}.json}`、`src-tauri/src/{core/{mod,baseline,skill_editor,skill_metadata,skill_store,skill_auto_updater}.rs,commands/skills.rs,bin/skills-master-cli.rs,lib.rs}`、`skills/manage-skills/SKILL.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。

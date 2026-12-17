@@ -59,7 +59,11 @@
 
 ## 5. 更新保护（`held_back_removals`）
 
-- Git/本地更新会整体替换技能目录；若检测到新版本缺少旧目录中已有的文件，则中止替换并上报受保护文件路径（GUI 弹窗确认，CLI 拒绝自动覆写），防止用户本地附加文件被静默删除。
+- **Git/本地更新目录保护**：Git/本地更新会整体替换技能目录；若检测到新版本缺少旧目录中已有的文件，则中止替换并上报受保护文件路径（GUI 弹窗确认，CLI 拒绝自动覆写），防止用户本地附加文件被静默删除。
+- **纯本机基线快照与防覆盖守卫（`core/baseline.rs`、`core/skill_editor.rs`）**：
+  - 安装、更新、本地重导入或重链成功时原子写入 `<base_dir>/baselines/<skill_id>/` 与 `<skill_id>.hash`（`{ exact_hash, eol_hash }`），删除技能时清理；存量/无基线技能首次在应用内编辑/新建/删除文件前自动将当前目录锚定为 `Baseline`；`baselines/` 独立于 `skills/` 与 `skills/.git`，随 `central_repo` 搬迁自动跟随，零 SQLite/元数据协议变更。
+  - `Customized` 状态为纯派生计算（内存 stamp 哈希缓存 + `hash_directory_eol_insensitive` 决胜消除 CRLF/LF 误报）；`local_source_status` 存在基线时改为拿基线对比本地源目录，避免本地微调误报上游更新。
+  - 后台 `skill_auto_updater`、批量更新 `batch_update_skills`（汇总于 `skipped_customized`）与 CLI `skills update`（未传 `--force`）对已微调技能自动跳过保护；应用内写盘、创建/删除辅助文件及还原基线均在 `RepoLock` 内完成，校验 `SKILL.md` Frontmatter 合法性、激活 `file_watcher::mute_self_writes`、更新 `content_hash` / `.skills-manager/` 并触发 `resync_copy_targets`。
 
 ## 6. 从旧版 `Skills Manager` 非破坏性迁移流（`legacy_migration.rs`）
 

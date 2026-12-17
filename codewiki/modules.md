@@ -8,7 +8,7 @@
 | `src/context/AppContext.tsx` | 全局应用状态（presets / tools / managedSkills / projects / agentDiskCounts / appUpdate；提供统一 SQLite `reorderTools` 与共享磁盘计数刷新，已移除 `viewedPreset`、`activePreset` 与 `applyPresetToDefault`）、Tauri 事件监听与启动检查 |
 | `src/context/ThemeContext.tsx` | 主题（light / dark / system）管理 |
 | `src/views/Dashboard.tsx` | 仪表盘概览、覆盖率统计、项目同步异常聚合、Agent 自助管理（`manage-skills`）入口与空库旧版迁移引导横幅（`LegacyMigrationBanner`） |
-| `src/views/MySkills.tsx` | 中央仓库技能列表（完全脱离 Preset 上下文）、部署状态分段筛选（`all \| deployed \| undeployed`）、Channel/Source/Preset（含未归入）/Tag 四维筛选、显式排序（`name \| updated \| deployed`）、真实部署指示灯与所属 Preset 徽章、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量管理 Preset（`BatchPresetDialog`）与双向批量 Agent 部署/卸载（`BatchSyncAgentDialog`）、更新检查 |
+| `src/views/MySkills.tsx` | 中央仓库技能列表（完全脱离 Preset 上下文）、部署状态分段筛选（`all \| deployed \| undeployed`）、Channel/Source/Preset（含未归入）/Tag 四维筛选及条件显现「已微调」过滤芯片、显式排序（`name \| updated \| deployed`）、真实部署指示灯、`已微调` 徽章与所属 Preset 徽章、三态分组（`none \| source \| tag`）与组头编排栏（`SkillGroupHeader`）、批量管理 Preset（`BatchPresetDialog`）与双向批量 Agent 部署/卸载（`BatchSyncAgentDialog`）、更新检查与跳过已微调汇总提示 |
 | `src/views/PresetDetail.tsx` | Preset 专属视图（`/presets/:presetId`）：成员列表展示、搜索、Grid/List 切换、基于 `preset_skill_order` 的拖拽排序（`SortableSkillItem`）、一键移出成员、全局 Agents 覆盖度概览与显式部署弹层入口（`PresetDeployDialog`）；点击单个 Agent 覆盖胶囊仅预选该 Agent，点击头部「部署…」默认空选 Opt-in，关闭时清空预选状态 |
 | `src/views/WorkspaceView.tsx`, `workspaceConfigs.ts` | 通用 Agent 工作区视图，通过 `CODING_WORKSPACE_CONFIG` / `LOBSTER_WORKSPACE_CONFIG` 驱动两类 Agent 页面；总览卡片消费 `AppContext.agentDiskCounts`（与侧边栏同源）；点击已纳管技能复用统一 `SkillDetailPanel`（含本地差异横幅与 Diff），点击未纳管技能打开轻量 `DetailSheet` 并支持一键导入中央库 |
 | `src/views/InstallSkills.tsx` | 市场浏览（skills.sh）、Git URL / 本地目录 / 压缩包安装流程；Git 预览与本地文件夹批量导入统一通过 `BatchImportDialog` 承接显式可选归组与部署 |
@@ -16,7 +16,7 @@
 | `src/views/Backup.tsx` | Git 备份、GitHub Device Flow 授权、快照版本恢复、冲突解决（keep mine / use remote / keep both） |
 | `src/views/Settings.tsx` | 中央仓库路径、从旧版 `Skills Manager` 非破坏性迁移卡片、同步模式、Agent 启停/SQLite 统一排序/自定义工具、网络代理三态模式（沿用系统代理 / 手动代理 / 直连，含实时探测状态、来源徽标、刷新与 PAC 提示）、按技能对象合并开关、自动更新与日志导出 |
 | `src/components/Sidebar.tsx` | 侧边栏路由导航、互斥 Preset 高亮、基于 SQLite `tool_order` 的 Agent 拖拽排序与共享 `agentDiskCounts` 徽章计数 |
-| `src/components/SkillDetailPanel.tsx`, `src/hooks/useSkillDetailActions.tsx`, `src/lib/localSkillStatus.ts` | 统一技能详情四段式侧栏（全局 Agents 真实部署开关、Presets 纯编组多选含快捷新建、项目工作区、来源与路径）及工作区本地差异叠加；共享更新/重链/标签/删除操作 hook 与本地同步状态徽章映射 |
+| `src/components/SkillDetailPanel.tsx`, `src/components/SkillCodeEditor.tsx`, `src/components/SkillLocalDiffEditor.tsx`, `src/components/DetailSheet.tsx`, `src/hooks/useSkillDetailActions.tsx`, `src/lib/localSkillStatus.ts` | 统一技能详情四段式侧栏（全局 Agents 真实部署开关、Presets 纯编组多选含快捷新建、项目工作区、来源与路径）及工作区本地差异叠加；`DetailSheet` 支持 `fullWidth` 铺满编辑/对比态；内置 CodeMirror 6 编辑器（源码/左编右预览 150ms 防抖、未保存拦截、`app-files-changed` 外部修改冲突条、Frontmatter 告警）与 `@codemirror/merge` 可编辑「我的改动（Base → Local）」Diff/还原组件、`Files` 新建/删除辅助文件保护，以及手动更新已微调技能二次确认；共享更新/重链/标签/删除操作 hook 与本地同步状态徽章映射 |
 | `src/components/BatchImportDialog.tsx`, `BatchPresetDialog.tsx`, `BatchSyncAgentDialog.tsx`, `SkillGroupHeader.tsx`, `PresetPicker.tsx`, `PresetBar.tsx`, `src/lib/presetOverlap.ts`, `AddSkillsSheet.tsx`, `AddSkillsToPresetSheet.tsx`, `PresetDeployDialog.tsx`, `SortableSkillItem.tsx` | 统一成组导入预览/策展弹窗、三态批量 Preset 归属管理、双模式（部署/卸载）批量 Agent 弹窗、组头操作栏、重叠 Preset 卸载保护纯函数与 Toast 汇总、按来源分组勾选抽屉与显式部署/卸载弹层；`PresetDeployDialog` 支持 `initialToolKey` 按入口只预选对应已启用 Agent（未传入/无效键为空选 Opt-in），内部挂载键绑定 `preset.id` + `initialToolKey` |
 | `src/lib/tauri.ts`, `src/lib/proxyConfig.ts` | 前端到 Rust IPC 命令的类型化 `invoke` 包装与 DTO 定义；代理三态切换计划、URL 校验与状态展示纯函数 |
 | `src/i18n/index.ts`, `*.json` | 多语言初始化与语言回退（`en.json` 为基准，`zh.json` 必须全键对齐） |
@@ -25,7 +25,7 @@
 
 | 文件 | 职责说明 |
 |---|---|
-| `skills.rs` | 技能查询、文档/文件/Source Diff 读取（`resolve_local_source_path` 兼容子路径与历史单目录）、本地/Git/skills.sh 安装、`preview_local_batch_import` / `confirm_local_batch_import` / `confirm_git_install` 显式策展（`apply_post_install_curation_unlocked`）、更新检查与批量更新、标签 CRUD（含 `batch_edit_skill_tags`） |
+| `skills.rs` | 技能查询（`ManagedSkillDto` 附带派生 `customized` / `has_baseline`）、文档/文件/Source Diff 与 `get_skill_local_diff` / `reset_skill_to_baseline`、文件读写与外部打开（`read_skill_file_for_edit`、`write_skill_file`、`create_skill_file`、`delete_skill_file`、`open_skill_file_externally`）、本地/Git/skills.sh 安装与基线挂钩、`preview_local_batch_import` / `confirm_local_batch_import` / `confirm_git_install` 显式策展、`batch_update_skills` 跳过已微调技能（`skipped_customized`）、更新检查与标签 CRUD（含 `batch_edit_skill_tags`） |
 | `sync.rs` | 单个技能显式同步/取消同步至工具（不再回写 `active_scenario` 的 `scenario_skill_tools`）；保留 legacy per-tool 开关查询/设置命令兼容 |
 | `presets.rs` | Preset CRUD、排序、成员增删（含 `set_preset_skills_batch`）、应用预设至默认/Coding Agents |
 | `projects.rs` | 项目与 Linked Workspace 注册、扫描、技能导出/导入、切换与删除 |
@@ -49,14 +49,15 @@
 | `sync_engine.rs` | 文件系统级部署（Symlink/Junction/Copy）、`ensure_dst_not_inside_src`、`TargetState` 识别与 `ReplacePolicy` 保护 |
 | `scenario_service.rs` | Preset/Scenario 级显式部署编排、共享目录引用计数保护、`cleanup_dangling_active_scenario` 与启动 `sync_mode` 对齐转换（GUI 启动与工具变更路径已解除对 `active_scenario` 隐式写盘依赖） |
 | `tool_adapters.rs`, `tool_service.rs` | 50+ 内置 Agent 适配器定义、`ToolCategory`（`Coding`/`Lobster`）、自定义工具与历史 key 迁移 |
-| `installer.rs`, `skill_metadata.rs`, `content_hash.rs` | 本地与压缩包提取、安全解压、`SKILL.md`/`skill.md` Frontmatter 解析、目录内容哈希 |
+| `installer.rs`, `skill_metadata.rs`, `content_hash.rs` | 本地与压缩包提取、安全解压、`SKILL.md`/`skill.md` Frontmatter 解析与校验（`validate_frontmatter`）、目录内容哈希与行尾折叠比对 |
+| `baseline.rs`, `skill_editor.rs` | 纯本机基线快照（`<base_dir>/baselines/<skill_id>/` + `.hash`，首次编辑自动锚定、进程内 stamp 哈希缓存与 CRLF/LF 决胜、单文件/全量原子还原）与安全内置编辑（`path_guard` 校验、1 MB/二进制限制、根级 `SKILL.md`/`skill.md` 删改保护、`CONFLICT_EXTERNAL_MODIFIED` 并发哈希校验、CRLF/LF 写盘保真、`mute_self_writes` 与 `resync_copy_targets`） |
 | `git_backup.rs`, `auto_backup.rs`, `core/merge/` | 统一系统 `git` 备份（保存 `ProxyConfig` 并在每次联网命令动态注入 `-c`/子进程环境、设备身份、300s 联网超时控制）、防抖自动备份（120s quiet）、基于本地 `git2` 的对象级三方技能合并引擎（已移除 `git2_engine.rs`）；保留 `.skills-manager/` 与 `refs/skills-manager/*` 兼容协议 |
 | `repo_lock.rs`, `git_command.rs`, `git_credentials.rs`, `git_fetcher.rs` | 中央库并发锁（`.skills-master.lock`）、`git` 路径发现（`PATH` 优先 + 平台常见安装目录兜底）与隐藏 Windows 控制台 / AppImage `LD_LIBRARY_PATH` 清理的启动器、OS Keychain（`skills-master-git-backup`）+ `git-askpass.sh` 凭据注入、系统 `git` 缓存拉取（联网命令前置 `-c` 动态代理注入、中央库私有 `cache/` 路径守卫下的 `--local` 历史代理清理）与纯本地 `git2` 树读取 |
-| `file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | 带有自写静音窗口（1200ms）的文件监听器、后台自动更新检查器、CLI 桥接二进制发布器（`skills-master-cli`） |
+| `file_watcher.rs`, `skill_auto_updater.rs`, `cli_bridge.rs` | 带有自写静音窗口（1200ms）的文件监听器、后台自动更新检查器（`apply` 阶段自动跳过 `is_skill_customized` 技能）、CLI 桥接二进制发布器（`skills-master-cli`） |
 
 ## 4. CLI 入口（`src-tauri/src/bin/skills-master-cli.rs`）
 
-- 顶层子命令：`repo`、`agents`（别名 `tools`）、`skills`、`presets`（别名 `scenarios`）、`git`、`projects`。
+- 顶层子命令：`repo`、`agents`（别名 `tools`）、`skills`（含 `diff <ref>`、`reset <ref> [--file <path>] --yes`、`update --force` 及 `list`/`status` 的 `customized` / `has_baseline` 字段）、`presets`（别名 `scenarios`）、`git`、`projects`。
 - 全局选项：`--json`（机器可读输出与结构化错误码如 `TARGET_CONFLICT`）、`--skills-root <path>`（隔离操作外部仓库，状态存于 `~/.skills-master/external/<name>-<hash>/`）。
 
 ## 5. 发布与治理脚本（`scripts/`）
