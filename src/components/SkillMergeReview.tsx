@@ -469,7 +469,7 @@ export function SkillMergeReview({
 
   if (loading) {
     return (
-      <div className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-surface p-8">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface p-8">
         <Loader2 className="h-6 w-6 animate-spin text-accent" />
         <p className="text-[13px] font-medium text-secondary">
           {t("mySkills.mergeReview.preparing")}
@@ -487,7 +487,7 @@ export function SkillMergeReview({
 
   if (error || !plan) {
     return (
-      <div className="flex min-h-[380px] flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-surface p-8 text-center">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface p-8 text-center">
         <AlertTriangle className="h-7 w-7 text-amber-600 dark:text-amber-400" />
         <p className="max-w-md text-[13px] text-secondary">{error ?? t("common.error")}</p>
         <div className="mt-2 flex items-center gap-2">
@@ -541,15 +541,15 @@ export function SkillMergeReview({
   return (
     <div
       data-testid="skill-merge-review"
-      className="flex min-h-0 flex-1 flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col bg-bg-secondary dark:bg-background"
     >
       {/* Top status banner */}
       <div
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[12px]",
+          "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-2.5 text-[12px]",
           unresolvedCount === 0
-            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-            : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
+            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            : "bg-red-500/10 text-red-700 dark:text-red-300"
         )}
       >
         <div className="flex items-center gap-2">
@@ -572,9 +572,9 @@ export function SkillMergeReview({
       </div>
 
       {/* Main split area: left grouped file tree + right review canvas */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="flex min-h-0 flex-1">
         {/* Left file tree */}
-        <aside className="flex min-h-0 flex-col overflow-y-auto rounded-xl border border-border-subtle bg-surface p-2">
+        <aside className="flex w-[250px] shrink-0 flex-col overflow-y-auto border-r border-border-subtle bg-surface p-2 scrollbar-hide">
           {groupMeta.map(({ key, label, headerTone }) => {
             const list = groupedFiles[key];
             if (list.length === 0) return null;
@@ -655,7 +655,7 @@ export function SkillMergeReview({
         </aside>
 
         {/* Right inspection / merge canvas */}
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
           {activeFile ? (
             <>
               {/* File toolbar */}
@@ -744,6 +744,7 @@ export function SkillMergeReview({
                   <SkillCodeEditor
                     value={manualDraft}
                     filePath={activeFile.relative_path}
+                    seamless
                     onChange={setManualDraft}
                     onSave={() => handleFinishManualEdit(activeFile)}
                   />
@@ -794,7 +795,7 @@ export function SkillMergeReview({
       </div>
 
       {/* Bottom commit bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface px-4 py-2.5">
         <div className="text-[12px] text-secondary">
           {unresolvedCount > 0 ? (
             <span className="font-medium text-red-700 dark:text-red-300">

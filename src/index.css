@@ -33,12 +33,30 @@
     --cm-gutter-text: #71717A;
     --cm-active-line: rgba(24, 24, 27, 0.04);
     --cm-selection: rgba(5, 150, 105, 0.16);
-    --cm-diff-added-bg: #dafbe1;
-    --cm-diff-added-text-bg: #aceebb;
-    --cm-diff-added-border: #1a7f37;
-    --cm-diff-removed-bg: #ffebe9;
-    --cm-diff-removed-text-bg: #ffd7d5;
-    --cm-diff-removed-border: #cf222e;
+    --cm-syntax-heading: #0550AE;
+    --cm-syntax-keyword: #CF222E;
+    --cm-syntax-string: #0A3069;
+    --cm-syntax-comment: #6E7781;
+    --cm-syntax-link: #0969DA;
+    --cm-syntax-code: #8250DF;
+    --cm-syntax-meta: #9A6700;
+    --cm-syntax-strong: #1F2328;
+    --cm-syntax-emphasis: #57606A;
+    --cm-syntax-number: #0550AE;
+    --cm-syntax-type: #953800;
+    --cm-syntax-variable: #24292F;
+    --cm-syntax-operator: #CF222E;
+    --cm-syntax-punctuation: #57606A;
+    --cm-syntax-invalid: #CF222E;
+    --cm-diff-added-bg: #F1FAF4;
+    --cm-diff-added-text-bg: #BBEBC8;
+    --cm-diff-added-border: #2DA44E;
+    --cm-diff-removed-bg: #FDF2F1;
+    --cm-diff-removed-text-bg: #F9CFCB;
+    --cm-diff-removed-border: #CF222E;
+    --cm-diff-collapsed-bg: #F4F4F5;
+    --cm-diff-collapsed-hover-bg: #E4E4E7;
+    --cm-diff-collapsed-text: #71717A;
   }
 
   /* Dark theme */
@@ -70,12 +88,30 @@
     --cm-gutter-text: #71717A;
     --cm-active-line: rgba(255, 255, 255, 0.04);
     --cm-selection: rgba(16, 185, 129, 0.22);
-    --cm-diff-added-bg: #12261e;
-    --cm-diff-added-text-bg: #1b4721;
-    --cm-diff-added-border: #2ea043;
-    --cm-diff-removed-bg: #2d1013;
-    --cm-diff-removed-text-bg: #541c20;
-    --cm-diff-removed-border: #f85149;
+    --cm-syntax-heading: #79C0FF;
+    --cm-syntax-keyword: #FF7B72;
+    --cm-syntax-string: #A5D6FF;
+    --cm-syntax-comment: #8B949E;
+    --cm-syntax-link: #58A6FF;
+    --cm-syntax-code: #D2A8FF;
+    --cm-syntax-meta: #E3B341;
+    --cm-syntax-strong: #F0F6FC;
+    --cm-syntax-emphasis: #C9D1D9;
+    --cm-syntax-number: #79C0FF;
+    --cm-syntax-type: #FFA657;
+    --cm-syntax-variable: #C9D1D9;
+    --cm-syntax-operator: #FF7B72;
+    --cm-syntax-punctuation: #C9D1D9;
+    --cm-syntax-invalid: #FF7B72;
+    --cm-diff-added-bg: #10231B;
+    --cm-diff-added-text-bg: #1F5B2E;
+    --cm-diff-added-border: #3FB950;
+    --cm-diff-removed-bg: #2A1416;
+    --cm-diff-removed-text-bg: #642228;
+    --cm-diff-removed-border: #F85149;
+    --cm-diff-collapsed-bg: #17171E;
+    --cm-diff-collapsed-hover-bg: #1E1E28;
+    --cm-diff-collapsed-text: #8E8E96;
   }
 
   /* System preference fallback (when no .dark class and user chose "system") */
@@ -204,7 +240,13 @@
   .cm-skill-editor .cm-gutters {
     background-color: var(--cm-gutter-bg);
     color: var(--cm-gutter-text);
-    border-right: 1px solid var(--color-border-subtle);
+    border-right: 1px solid var(--color-border-faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cm-skill-editor .cm-lineNumbers .cm-gutterElement {
+    min-width: 36px;
+    padding: 0 10px 0 12px;
   }
 
   .cm-skill-editor .cm-activeLine {
@@ -221,7 +263,7 @@
     background-color: var(--cm-selection);
   }
 
-  .cm-skill-merge .cm-mergeView {
+  .cm-skill-editor.cm-skill-merge .cm-mergeView {
     height: 100%;
     overflow: auto;
     background-color: var(--cm-bg);
@@ -231,28 +273,113 @@
     align-items: stretch;
   }
 
-  .cm-skill-merge .cm-changedLine {
-    background-color: var(--cm-diff-added-bg);
+  .cm-skill-merge .cm-mergeViewEditor + .cm-mergeViewEditor {
+    border-left: 1px solid var(--color-border-faint);
   }
 
-  .cm-skill-merge .cm-changedText {
-    background-color: var(--cm-diff-added-text-bg);
-  }
-
-  .cm-skill-merge .cm-deletedChunk {
+  /* Low-saturation line tint + a 2px semantic bar on the left; word-level
+     changes sit on a stronger but still calm highlight. */
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-a .cm-changedLine,
+  .cm-skill-merge .cm-editor.cm-merge-a .cm-changedLine {
     background-color: var(--cm-diff-removed-bg);
-    border-left: 3px solid var(--cm-diff-removed-border);
+    box-shadow: inset 2px 0 0 var(--cm-diff-removed-border);
   }
 
-  .cm-skill-merge .cm-deletedChunk del,
-  .cm-skill-merge .cm-deletedText {
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-b .cm-changedLine,
+  .cm-skill-merge .cm-editor.cm-merge-b .cm-changedLine,
+  .cm-skill-merge .cm-inlineChangedLine {
+    background-color: var(--cm-diff-added-bg);
+    box-shadow: inset 2px 0 0 var(--cm-diff-added-border);
+  }
+
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-a .cm-changedText,
+  .cm-skill-merge .cm-editor.cm-merge-a .cm-changedText,
+  .cm-skill-merge .cm-editor .cm-deletedChunk .cm-deletedText {
     background-color: var(--cm-diff-removed-text-bg);
+    border-radius: 2px;
+    text-decoration: none;
+  }
+
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-b .cm-changedText,
+  .cm-skill-merge .cm-editor.cm-merge-b .cm-changedText {
+    background-color: var(--cm-diff-added-text-bg);
+    border-radius: 2px;
+  }
+
+  .cm-skill-merge .cm-editor .cm-deletedChunk {
+    background-color: var(--cm-diff-removed-bg);
+    border-left: 2px solid var(--cm-diff-removed-border);
+    padding-left: 8px;
+  }
+
+  .cm-skill-merge .cm-editor .cm-deletedChunk del {
+    text-decoration: none;
+    background-color: transparent;
+  }
+
+  .cm-skill-merge .cm-editor .cm-deletedLine,
+  .cm-skill-merge .cm-editor .cm-insertedLine {
+    text-decoration: none;
+  }
+
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-a .cm-changedLineGutter,
+  .cm-skill-merge .cm-editor.cm-merge-a .cm-changedLineGutter,
+  .cm-skill-merge .cm-editor .cm-deletedLineGutter {
+    background-color: transparent;
+    box-shadow: inset 2px 0 0 var(--cm-diff-removed-border);
+  }
+
+  .cm-skill-merge .cm-mergeView .cm-editor.cm-merge-b .cm-changedLineGutter,
+  .cm-skill-merge .cm-editor.cm-merge-b .cm-changedLineGutter {
+    background-color: transparent;
+    box-shadow: inset 2px 0 0 var(--cm-diff-added-border);
+  }
+
+  .cm-skill-merge .cm-editor .cm-collapsedLines {
+    margin: 4px 0;
+    padding: 5px 12px;
+    border-radius: 6px;
+    background-color: var(--cm-diff-collapsed-bg);
+    color: var(--cm-diff-collapsed-text);
+    font-family: inherit;
+    font-size: 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+
+  .cm-skill-merge .cm-editor .cm-collapsedLines:hover {
+    background-color: var(--cm-diff-collapsed-hover-bg);
+    color: var(--color-text-secondary);
+  }
+
+  .cm-skill-merge .cm-editor .cm-changedLine,
+  .cm-skill-merge .cm-editor .cm-inlineChangedLine {
+    border-radius: 0;
   }
 
   .cm-skill-merge .cm-merge-revert {
     background-color: var(--cm-gutter-bg);
-    border-left: 1px solid var(--color-border-subtle);
-    border-right: 1px solid var(--color-border-subtle);
+    border-left: 1px solid var(--color-border-faint);
+    border-right: 1px solid var(--color-border-faint);
+  }
+
+  /* Scrollable host for read-only virtualized diffs: short diffs shrink to
+     their content, long diffs cap at a viewport and scroll inside. */
+  .cm-doc-diff-surface {
+    min-height: 120px;
+    overflow: hidden;
+    background-color: var(--cm-bg);
+  }
+
+  .cm-doc-diff-surface .cm-editor {
+    height: auto;
+  }
+
+  .cm-doc-diff-surface .cm-scroller,
+  .cm-doc-diff-surface .cm-mergeView {
+    max-height: min(68vh, 680px);
+    overflow: auto;
   }
 
   .cm-skill-merge .cm-chunkButtons,

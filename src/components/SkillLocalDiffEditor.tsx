@@ -8,7 +8,6 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
@@ -17,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useOptionalThemeContext } from "../context/ThemeContext";
 import { getErrorMessage } from "../lib/error";
+import { createSkillEditorTheme, skillSyntaxHighlighting } from "../lib/cmTheme";
 import {
   getSkillLocalDiff,
   readSkillFileForEdit,
@@ -232,9 +232,14 @@ export function SkillLocalDiffEditor({
   const baseText = normalizeLf(activeEntry?.original_text ?? "");
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col gap-3", className)}>
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface",
+        className
+      )}
+    >
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="app-segmented">
             <button
@@ -306,7 +311,7 @@ export function SkillLocalDiffEditor({
       </div>
 
       {externalConflict && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
           <span className="flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             {t("mySkills.editor.externalModified")}
@@ -331,14 +336,14 @@ export function SkillLocalDiffEditor({
       )}
 
       {frontmatterWarning && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+        <div className="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-700 dark:text-amber-300">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>{frontmatterWarning}</span>
         </div>
       )}
 
       {/* Changed Files Strip */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle bg-bg-secondary px-3.5 py-2">
         {diff.entries.map((entry) => {
           const active = entry.relative_path === activeEntry?.relative_path;
           return (
@@ -385,7 +390,7 @@ export function SkillLocalDiffEditor({
           onSave={() => void handleSave(false)}
         />
       ) : activeEntry ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-10 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-bg-secondary px-4 py-10 text-center">
           <FileWarning className="h-6 w-6 text-muted" />
           <div className="text-[13px] text-secondary">
             {t(`mySkills.sourceDiff.summary.${activeEntry.content_kind}`)}
@@ -448,6 +453,7 @@ function MergeCodeMirrorSurface({
   const onSaveRef = useRef(onSave);
   const isDarkRef = useRef(isDark);
   const latestLocalTextRef = useRef(localText);
+  const lastEmittedValueRef = useRef(localText);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -460,7 +466,7 @@ function MergeCodeMirrorSurface({
 
   useEffect(() => {
     isDarkRef.current = isDark;
-    const themeExt = EditorView.theme({}, { dark: isDark });
+    const themeExt = createSkillEditorTheme(isDark);
     if (localViewRef.current && localThemeCompRef.current) {
       localViewRef.current.dispatch({
         effects: localThemeCompRef.current.reconfigure(themeExt),
@@ -482,7 +488,7 @@ function MergeCodeMirrorSurface({
     const baseThemeComp = new Compartment();
     localThemeCompRef.current = localThemeComp;
     baseThemeCompRef.current = baseThemeComp;
-    const currentTheme = EditorView.theme({}, { dark: isDarkRef.current });
+    const currentTheme = createSkillEditorTheme(isDarkRef.current);
 
     const saveKeymap = keymap.of([
       {
@@ -502,7 +508,7 @@ function MergeCodeMirrorSurface({
       highlightActiveLine(),
       history(),
       drawSelection(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      skillSyntaxHighlighting,
       EditorView.lineWrapping,
       langExt,
       EditorState.readOnly.of(readOnly),
@@ -516,6 +522,7 @@ function MergeCodeMirrorSurface({
         if (update.transactions.some((tr) => tr.annotation(Transaction.userEvent) === "merge-external-sync")) {
           return;
         }
+        lastEmittedValueRef.current = nextText;
         onChangeRef.current(nextText);
       }),
     ];
@@ -566,7 +573,7 @@ function MergeCodeMirrorSurface({
         extensions: [
           lineNumbers(),
           drawSelection(),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          skillSyntaxHighlighting,
           EditorView.lineWrapping,
           langExt,
           EditorState.readOnly.of(true),
@@ -602,10 +609,12 @@ function MergeCodeMirrorSurface({
   }, [baseText, filePath, layout, readOnly, revertHunkLabel]);
 
   useEffect(() => {
+    if (localText === lastEmittedValueRef.current) return;
     const view = localViewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (localText !== current) {
+      lastEmittedValueRef.current = localText;
       view.dispatch({
         changes: { from: 0, to: current.length, insert: localText },
         annotations: SYNC_ANNOTATION,
@@ -617,7 +626,7 @@ function MergeCodeMirrorSurface({
     <div
       ref={containerRef}
       data-testid="skill-local-diff-editor"
-      className="cm-skill-editor cm-skill-merge min-h-[360px] flex-1 overflow-hidden rounded-xl border border-border-subtle bg-surface"
+      className="cm-skill-editor cm-skill-merge min-h-[360px] flex-1 overflow-hidden bg-surface"
     />
   );
 }

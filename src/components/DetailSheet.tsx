@@ -23,6 +23,10 @@ interface DetailSheetProps {
   aside?: ReactNode;
   /** Expand main column past 760px and stretch full height for editors/diffs. */
   fullWidth?: boolean;
+  /** Replaces the default tall header with a single-row compact workbar. */
+  compactHeader?: ReactNode;
+  /** With `fullWidth`, removes body padding for an edge-to-edge workbench. */
+  flushBody?: boolean;
   /** Keep parent close gestures disabled while an operation cannot be canceled safely. */
   closeDisabled?: boolean;
   onClose: () => void;
@@ -40,6 +44,8 @@ export function DetailSheet({
   subtitle,
   aside,
   fullWidth = false,
+  compactHeader,
+  flushBody = false,
   closeDisabled = false,
   onClose,
   children,
@@ -85,43 +91,60 @@ export function DetailSheet({
       {/* Dark mode drops to the page background, as the library grid does:
           bg-secondary sits too close to surface there for the panels to read. */}
       <div className="absolute inset-0 z-10 flex min-h-0 flex-col overflow-hidden border-l border-border-subtle bg-bg-secondary dark:bg-background">
-        <header className="shrink-0 border-b border-border-subtle bg-surface px-6 pt-4 pb-3.5">
-          <div className="flex min-w-0 items-center gap-3">
-            {icon ? (
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-bg-secondary text-muted">
-                {icon}
-              </span>
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <h2 className="app-page-title truncate">{title}</h2>
-              {subtitle ? <div className="truncate text-[12px] text-muted">{subtitle}</div> : null}
+        {compactHeader ? (
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface pl-3 pr-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">{compactHeader}</div>
+            <button
+              type="button"
+              data-testid="detail-sheet-close"
+              onClick={onClose}
+              disabled={closeDisabled}
+              aria-disabled={closeDisabled}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </header>
+        ) : (
+          <header className="shrink-0 border-b border-border-subtle bg-surface px-6 pt-4 pb-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              {icon ? (
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-bg-secondary text-muted">
+                  {icon}
+                </span>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <h2 className="app-page-title truncate">{title}</h2>
+                {subtitle ? <div className="truncate text-[12px] text-muted">{subtitle}</div> : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {actions}
+                <button
+                  type="button"
+                  data-testid="detail-sheet-close"
+                  onClick={onClose}
+                  disabled={closeDisabled}
+                  aria-disabled={closeDisabled}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {actions}
-              <button
-                type="button"
-                data-testid="detail-sheet-close"
-                onClick={onClose}
-                disabled={closeDisabled}
-                aria-disabled={closeDisabled}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary"
-              >
-                <X className="h-4 w-4" />
-              </button>
+            {/* With an identity block, the description and meta start under the
+                title text (36px block + 12px gap), not under the block. */}
+            <div className={icon ? "pl-12" : undefined}>
+              {description ? <SheetDescription text={description} /> : null}
+              {meta ? <div className="mt-2.5">{meta}</div> : null}
             </div>
-          </div>
-          {/* With an identity block, the description and meta start under the
-              title text (36px block + 12px gap), not under the block. */}
-          <div className={icon ? "pl-12" : undefined}>
-            {description ? <SheetDescription text={description} /> : null}
-            {meta ? <div className="mt-2.5">{meta}</div> : null}
-          </div>
-        </header>
+          </header>
+        )}
         <div className="flex min-h-0 flex-1">
           <div
             className={cn(
-              "min-w-0 flex-1 overflow-y-auto px-6 pt-4 pb-6 scrollbar-hide",
-              fullWidth && "flex min-h-0 flex-col"
+              "min-w-0 flex-1 overflow-y-auto scrollbar-hide",
+              fullWidth && "flex min-h-0 flex-col",
+              fullWidth && flushBody ? "" : "px-6 pt-4 pb-6"
             )}
           >
             <div

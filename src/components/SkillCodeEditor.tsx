@@ -9,11 +9,18 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { markdown } from "@codemirror/lang-markdown";
 import { useOptionalThemeContext } from "../context/ThemeContext";
+import { createSkillEditorTheme, skillSyntaxHighlighting } from "../lib/cmTheme";
 import { cn } from "../utils";
+
+export interface EditorCursorInfo {
+  line: number;
+  col: number;
+  lineCount: number;
+}
 
 interface SkillCodeEditorProps {
   value: string;
@@ -21,6 +28,9 @@ interface SkillCodeEditorProps {
   readOnly?: boolean;
   onChange: (nextValue: string) => void;
   onSave?: () => void;
+  onCursorChange?: (info: EditorCursorInfo) => void;
+  /** Drops the outer corner radius and border so the editor sits flush in a workbench. */
+  seamless?: boolean;
   className?: string;
 }
 
@@ -36,6 +46,8 @@ export function SkillCodeEditor({
   readOnly = false,
   onChange,
   onSave,
+  onCursorChange,
+  seamless = false,
   className,
 }: SkillCodeEditorProps) {
   const themeCtx = useOptionalThemeContext();
@@ -49,10 +61,14 @@ export function SkillCodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
+  const onCursorChangeRef = useRef(onCursorChange);
+  const lastEmittedValueRef = useRef(value);
+  const lastCursorRef = useRef<EditorCursorInfo | null>(null);
   useEffect(() => {
     onChangeRef.current = onChange;
     onSaveRef.current = onSave;
-  }, [onChange, onSave]);
+    onCursorChangeRef.current = onCursorChange;
+  }, [onChange, onSave, onCursorChange]);
 
   const langCompRef = useRef(new Compartment());
   const readOnlyCompRef = useRef(new Compartment());
@@ -77,14 +93,14 @@ export function SkillCodeEditor({
         drawSelection(),
         bracketMatching(),
         highlightSelectionMatches(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        skillSyntaxHighlighting,
         EditorView.lineWrapping,
         langCompRef.current.of(langExt),
         readOnlyCompRef.current.of([
           EditorState.readOnly.of(initialReadOnlyRef.current),
           EditorView.editable.of(!initialReadOnlyRef.current),
         ]),
-        themeCompRef.current.of(EditorView.theme({}, { dark: initialDarkRef.current })),
+        themeCompRef.current.of(createSkillEditorTheme(initialDarkRef.current)),
         keymap.of([
           {
             key: "Mod-s",
@@ -99,17 +115,47 @@ export function SkillCodeEditor({
           indentWithTab,
         ]),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged || update.selectionSet) {
+            const head = update.state.selection.main.head;
+            const line = update.state.doc.lineAt(head);
+            const info: EditorCursorInfo = {
+              line: line.number,
+              col: head - line.from + 1,
+              lineCount: update.state.doc.lines,
+            };
+            const prev = lastCursorRef.current;
+            if (
+              !prev ||
+              prev.line !== info.line ||
+              prev.col !== info.col ||
+              prev.lineCount !== info.lineCount
+            ) {
+              lastCursorRef.current = info;
+              onCursorChangeRef.current?.(info);
+            }
+          }
           if (!update.docChanged) return;
           if (update.transactions.some((tr) => tr.annotation(Transaction.userEvent) === "external-sync")) {
             return;
           }
-          onChangeRef.current(update.state.doc.toString());
+          const nextValue = update.state.doc.toString();
+          lastEmittedValueRef.current = nextValue;
+          onChangeRef.current(nextValue);
         }),
       ],
     });
 
     const view = new EditorView({ state, parent });
     viewRef.current = view;
+    const initialHead = view.state.selection.main.head;
+    const initialLine = view.state.doc.lineAt(initialHead);
+    const initialInfo: EditorCursorInfo = {
+      line: initialLine.number,
+      col: initialHead - initialLine.from + 1,
+      lineCount: view.state.doc.lines,
+    };
+    lastCursorRef.current = initialInfo;
+    onCursorChangeRef.current?.(initialInfo);
 
     return () => {
       view.destroy();
@@ -118,10 +164,12 @@ export function SkillCodeEditor({
   }, []);
 
   useEffect(() => {
+    if (value === lastEmittedValueRef.current) return;
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (value !== current) {
+      lastEmittedValueRef.current = value;
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
         annotations: EXTERNAL_SYNC_ANNOTATION,
@@ -152,7 +200,7 @@ export function SkillCodeEditor({
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: themeCompRef.current.reconfigure(EditorView.theme({}, { dark: isDark })),
+      effects: themeCompRef.current.reconfigure(createSkillEditorTheme(isDark)),
     });
   }, [isDark]);
 
@@ -161,7 +209,8 @@ export function SkillCodeEditor({
       ref={containerRef}
       data-testid="skill-code-editor"
       className={cn(
-        "cm-skill-editor min-h-[320px] flex-1 overflow-hidden rounded-xl border border-border-subtle bg-surface",
+        "cm-skill-editor min-h-[320px] flex-1 overflow-hidden bg-surface",
+        seamless ? "rounded-none border-0" : "rounded-xl border border-border-subtle",
         className
       )}
     />

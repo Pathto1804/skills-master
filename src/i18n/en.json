@@ -346,6 +346,7 @@
         "modified": "Modified"
       },
       "execBit": "Permission {{before}} → {{after}}",
+      "changedFiles": "{{count}} files changed",
       "collapsedHint": "{{count}} files changed. Click a file to see its changes.",
       "truncated": "Showing the first {{count}} changed files; more files changed. Updating applies every change.",
       "summary": {
@@ -552,7 +553,9 @@
       "newFilePlaceholder": "references/notes.md",
       "deleteFileTitle": "Delete file",
       "deleteFileConfirm": "Delete \"{{path}}\" from this skill?",
-      "fileDeleted": "Deleted {{path}}"
+      "fileDeleted": "Deleted {{path}}",
+      "showAside": "Show details panel",
+      "hideAside": "Hide details panel"
     },
     "editor": {
       "edit": "Edit",
@@ -563,6 +566,10 @@
       "unsaved": "Unsaved",
       "sourceOnly": "Source",
       "splitPreview": "Split Preview",
+      "fileRail": "Files",
+      "toggleFileRail": "Toggle file list",
+      "cursorPosition": "Ln {{line}}, Col {{col}} · {{count}} lines",
+      "saveShortcut": "⌘/Ctrl+S to save",
       "frontmatterWarning": "Frontmatter warning",
       "externalModified": "This file was modified externally on disk.",
       "reloadFromDisk": "Reload from disk",

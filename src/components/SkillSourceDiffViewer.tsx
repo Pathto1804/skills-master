@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Columns2, Rows2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../utils";
-import { DocumentDiffViewer } from "./DocumentDiffViewer";
+import { DocumentDiffViewer, type DiffLayout } from "./DocumentDiffViewer";
 import { diffExceedsBudget } from "../lib/diffBudget";
 import type { SkillSourceDiffEntry } from "../lib/tauri";
 
@@ -31,6 +31,7 @@ function fitsBudget(entry: SkillSourceDiffEntry): boolean {
 export function SkillSourceDiffViewer({ entries, truncated = false, className }: Props) {
   const { t } = useTranslation();
   const [openPath, setOpenPath] = useState<string | null>(null);
+  const [layout, setLayout] = useState<DiffLayout>("split");
 
   if (entries.length === 0) {
     return (
@@ -44,6 +45,37 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
 
   return (
     <div className={cn("space-y-4", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[12px] text-muted">
+          {t("mySkills.sourceDiff.changedFiles", { count: entries.length })}
+        </span>
+        <div className="app-segmented">
+          <button
+            type="button"
+            aria-pressed={layout === "unified"}
+            onClick={() => setLayout("unified")}
+            className={cn(
+              "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+              layout === "unified" && "app-segmented-button-active"
+            )}
+          >
+            <Rows2 className="h-3.5 w-3.5" />
+            {t("mySkills.localDiff.unified")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={layout === "split"}
+            onClick={() => setLayout("split")}
+            className={cn(
+              "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+              layout === "split" && "app-segmented-button-active"
+            )}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            {t("mySkills.localDiff.split")}
+          </button>
+        </div>
+      </div>
       {(truncated || !expandAll) && (
         <div className="text-[12px] text-muted">
           {truncated
@@ -106,7 +138,9 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
                 <DocumentDiffViewer
                   original={entry.original_text ?? ""}
                   updated={entry.updated_text ?? ""}
-                  className="!space-y-0 !rounded-none !border-0"
+                  filePath={entry.relative_path}
+                  layout={layout}
+                  className="!rounded-none !border-0"
                 />
               ) : (
                 <div className="px-4 py-4 text-[12px] text-muted">
