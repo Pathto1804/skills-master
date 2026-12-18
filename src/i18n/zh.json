@@ -348,6 +348,8 @@
       "execBit": "权限 {{before}} → {{after}}",
       "changedFiles": "{{count}} 个文件已变更",
       "collapsedHint": "{{count}} 个文件有变化，点开文件查看具体改动。",
+      "localLabel": "当前本地",
+      "upstreamLabel": "上游来源",
       "truncated": "只显示前 {{count}} 个有变化的文件，实际还有更多。更新时会应用全部改动。",
       "summary": {
         "binary": "二进制文件已变更",
@@ -554,8 +556,8 @@
       "deleteFileTitle": "删除文件",
       "deleteFileConfirm": "确定删除「{{path}}」吗？",
       "fileDeleted": "已删除 {{path}}",
-      "showAside": "展开属性栏",
-      "hideAside": "收起属性栏"
+      "showAside": "显示信息",
+      "hideAside": "隐藏信息"
     },
     "editor": {
       "edit": "编辑",
@@ -580,8 +582,11 @@
       "discardConfirm": "放弃改动"
     },
     "localDiff": {
-      "unified": "Unified",
-      "split": "Split",
+      "unified": "合并",
+      "split": "并排",
+      "collapsedUnchanged": "展开 $ 行未变更内容",
+      "baseline": "原始基线",
+      "local": "当前本地",
       "truncated": "仅显示前 {{count}} 个有变化的文件。",
       "revertHunk": "还原此块",
       "revertFile": "还原此文件",
@@ -591,6 +596,10 @@
       "fileReverted": "已将 {{path}} 还原到基础版本",
       "skillReverted": "已还原整个技能到基础版本",
       "noChanges": "相对基础版本暂无本地改动"
+    },
+    "workspaceDiff": {
+      "agentCopy": "Agent 副本",
+      "library": "中央库"
     },
     "mergeReview": {
       "title": "合并审查",
@@ -608,8 +617,8 @@
       "unresolvedBanner": "仍有 {{count}} 个冲突文件待处理，解决后才可写入。",
       "remainingConflicts": "剩余 {{count}} 个冲突",
       "readyToApply": "已就绪，可应用更新",
-      "unified": "Unified",
-      "split": "Split",
+      "unified": "合并",
+      "split": "并排",
       "editManually": "手动编辑此文件",
       "doneEditing": "完成编辑",
       "unresolvedMarkersWarning": "请先清除全部冲突标记（<<<<<<< / ======= / >>>>>>>）后再完成手动编辑。",

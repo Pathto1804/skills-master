@@ -97,8 +97,26 @@ vi.mock("../context/AppContext", () => ({
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("./SkillSourceDiffViewer", () => ({
-  SkillSourceDiffViewer: ({ entries }: { entries: { relative_path: string }[] }) => (
-    <div data-testid="diff">{entries.map((e) => e.relative_path).join(",")}</div>
+  SkillSourceDiffViewer: ({
+    entries,
+    layout,
+    onEditFile,
+  }: {
+    entries: { relative_path: string }[];
+    layout?: string;
+    onEditFile?: (relativePath: string) => void;
+  }) => (
+    <div data-testid="diff" data-layout={layout}>
+      {entries.map((e) => e.relative_path).join(",")}
+      {onEditFile && (
+        <button
+          type="button"
+          data-testid="diff-edit"
+          aria-label="mySkills.editor.edit"
+          onClick={() => onEditFile(entries[0]?.relative_path ?? "SKILL.md")}
+        />
+      )}
+    </div>
   ),
 }));
 vi.mock("./SkillCodeEditor", () => ({
@@ -152,8 +170,25 @@ vi.mock("./SkillMergeReview", () => ({
   ),
 }));
 vi.mock("./DocumentDiffViewer", () => ({
-  DocumentDiffViewer: ({ original, updated }: { original: string; updated: string }) => (
-    <div data-testid="doc-diff">{`${original}=>${updated}`}</div>
+  DocumentDiffViewer: ({
+    original,
+    updated,
+    layout,
+    leftLabel,
+    rightLabel,
+  }: {
+    original: string;
+    updated: string;
+    layout?: string;
+    leftLabel?: string;
+    rightLabel?: string;
+  }) => (
+    <div
+      data-testid="doc-diff"
+      data-layout={layout}
+      data-left={leftLabel}
+      data-right={rightLabel}
+    >{`${original}=>${updated}`}</div>
   ),
 }));
 vi.mock("./SkillMarkdown", () => ({
@@ -438,8 +473,18 @@ describe("SkillDetailPanel Workspace local copy overlay", () => {
     expect(document.body.querySelector("[data-testid=markdown]")?.textContent).toBe("local-body");
 
     await act(async () => tab("mySkills.docTabs.localDiff").click());
-    expect(document.body.querySelector("[data-testid=doc-diff]")?.textContent).toBe(
-      "local-body=>center-body"
+    const diffEl = document.body.querySelector("[data-testid=doc-diff]");
+    expect(diffEl?.textContent).toBe("local-body=>center-body");
+    expect(diffEl?.getAttribute("data-layout")).toBe("split");
+    expect(diffEl?.getAttribute("data-left")).toBe("mySkills.workspaceDiff.agentCopy");
+    expect(diffEl?.getAttribute("data-right")).toBe("mySkills.workspaceDiff.library");
+
+    const unifiedBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.localDiff.unified")
+    );
+    await act(async () => unifiedBtn!.click());
+    expect(document.body.querySelector("[data-testid=doc-diff]")?.getAttribute("data-layout")).toBe(
+      "unified"
     );
   });
 
@@ -468,6 +513,18 @@ describe("SkillDetailPanel source loading", () => {
       'button[aria-label="mySkills.detail.showAside"]'
     )!;
     expect(show).not.toBeNull();
+    expect(show.textContent).toContain("mySkills.detail.showAside");
+
+    const splitBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.localDiff.split")
+    )!;
+    const unifiedBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("mySkills.localDiff.unified")
+    )!;
+    expect(splitBtn.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => unifiedBtn.click());
+    expect(unifiedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(splitBtn.getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => show.click());
     expect(document.body.querySelector("aside")).not.toBeNull();
@@ -952,5 +1009,44 @@ describe("SkillDetailPanel local editing, my changes, and guards", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(onMergeReviewClosed).not.toHaveBeenCalled();
     expect(document.body.querySelector("[data-testid=mock-merge-review]")).not.toBeNull();
+  });
+});
+
+describe("SkillDetailPanel source diff edit shortcut", () => {
+  it("opens the editor workbench directly from a source diff file edit button", async () => {
+    vi.mocked(api.getSkillDocument).mockResolvedValueOnce({
+      skill_id: "demo",
+      filename: "SKILL.md",
+      content: "# Initial\n",
+      central_path: "/fixture/demo",
+    });
+    vi.mocked(api.getSkillSourceDiff).mockResolvedValueOnce({
+      skill_id: "demo",
+      source_label: "example/skills",
+      revision: "r1",
+      entries: [
+        {
+          relative_path: "SKILL.md",
+          status: "modified",
+          content_kind: "text",
+          original_text: "a\n",
+          updated_text: "b\n",
+          executable_before: false,
+          executable_after: false,
+        },
+      ],
+      truncated: false,
+    });
+
+    await renderPanel(gitSkill);
+    await act(async () => tab("mySkills.docTabs.diff").click());
+    expect(document.body.querySelector("[data-testid=diff]")?.getAttribute("data-layout")).toBe(
+      "split"
+    );
+    const editBtn = await waitFor(() =>
+      document.body.querySelector<HTMLButtonElement>("[data-testid=diff-edit]")
+    );
+    await act(async () => editBtn.click());
+    await waitFor(() => document.body.querySelector("[data-testid=mock-code-editor]"));
   });
 });

@@ -5,6 +5,7 @@ import {
   Binary,
   Check,
   CloudOff,
+  Columns2,
   Copy,
   Download,
   ExternalLink,
@@ -22,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Rows2,
   SquareTerminal,
   Trash2,
   Upload,
@@ -63,7 +65,7 @@ import {
 } from "../lib/tauri";
 import { useOptionalApp } from "../context/AppContext";
 import { SkillSourceDiffViewer } from "./SkillSourceDiffViewer";
-import { DocumentDiffViewer } from "./DocumentDiffViewer";
+import { DocumentDiffViewer, type DiffLayout } from "./DocumentDiffViewer";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DetailSheet } from "./DetailSheet";
 import { SkillMarkdown } from "./SkillMarkdown";
@@ -221,6 +223,7 @@ function SkillDetailPanelContent({
   const [mergeReviewActive, setMergeReviewActive] = useState(Boolean(initialMergeReview));
   const [mergeReviewApplying, setMergeReviewApplying] = useState(false);
   const [diffAsideOpen, setDiffAsideOpen] = useState(false);
+  const [diffLayout, setDiffLayout] = useState<DiffLayout>("split");
 
   useEffect(() => {
     if (initialMergeReview) {
@@ -872,6 +875,9 @@ function SkillDetailPanelContent({
           original={activeWorkspaceLocalDoc.content}
           updated={activeDoc.content}
           filePath={activeDoc.filename}
+          layout={diffLayout}
+          leftLabel={t("mySkills.workspaceDiff.agentCopy")}
+          rightLabel={t("mySkills.workspaceDiff.library")}
         />
       ) : workspaceLocalFailed || (!loading && !activeDoc) ? (
         unavailablePaper
@@ -880,7 +886,14 @@ function SkillDetailPanelContent({
       );
   } else if (contentTab === "diff") {
     body = activeSourceDiff
-      ? <SkillSourceDiffViewer entries={activeSourceDiff.entries} truncated={activeSourceDiff.truncated} />
+      ? (
+          <SkillSourceDiffViewer
+            entries={activeSourceDiff.entries}
+            truncated={activeSourceDiff.truncated}
+            layout={diffLayout}
+            onEditFile={(path) => { void openEditorForPath(path); }}
+          />
+        )
       : sourceDiffFailed ? unavailablePaper : loadingPaper;
   } else if (contentTab === "source") {
     body = activeSourceDoc
@@ -1069,7 +1082,35 @@ function SkillDetailPanelContent({
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <SegmentedTabs tabs={tabs} value={contentTab} onChange={setContentTab} />
               {(activeToolbarFilePath || isDiffTab) && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(contentTab === "diff" || contentTab === "workspace_diff") && (
+                    <div className="app-segmented" role="group" aria-label="Diff layout">
+                      <button
+                        type="button"
+                        aria-pressed={diffLayout === "unified"}
+                        onClick={() => setDiffLayout("unified")}
+                        className={cn(
+                          "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                          diffLayout === "unified" && "app-segmented-button-active"
+                        )}
+                      >
+                        <Rows2 className="h-3.5 w-3.5" />
+                        {t("mySkills.localDiff.unified")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={diffLayout === "split"}
+                        onClick={() => setDiffLayout("split")}
+                        className={cn(
+                          "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                          diffLayout === "split" && "app-segmented-button-active"
+                        )}
+                      >
+                        <Columns2 className="h-3.5 w-3.5" />
+                        {t("mySkills.localDiff.split")}
+                      </button>
+                    </div>
+                  )}
                   {activeToolbarFilePath && (
                     <>
                       <button
@@ -1107,11 +1148,16 @@ function SkillDetailPanelContent({
                           : t("mySkills.detail.showAside")
                       }
                       className={cn(
-                        "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface transition-colors hover:bg-surface-hover",
+                        "app-button-secondary h-8 gap-1.5 px-2.5 py-0 text-[12px]",
                         diffAsideOpen ? "text-secondary" : "text-muted"
                       )}
                     >
                       <PanelRight className="h-3.5 w-3.5" />
+                      <span>
+                        {diffAsideOpen
+                          ? t("mySkills.detail.hideAside")
+                          : t("mySkills.detail.showAside")}
+                      </span>
                     </button>
                   )}
                 </div>

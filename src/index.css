@@ -48,11 +48,11 @@
     --cm-syntax-operator: #CF222E;
     --cm-syntax-punctuation: #57606A;
     --cm-syntax-invalid: #CF222E;
-    --cm-diff-added-bg: #F1FAF4;
-    --cm-diff-added-text-bg: #BBEBC8;
+    --cm-diff-added-bg: rgba(45, 164, 78, 0.07);
+    --cm-diff-added-text-bg: rgba(45, 164, 78, 0.16);
     --cm-diff-added-border: #2DA44E;
-    --cm-diff-removed-bg: #FDF2F1;
-    --cm-diff-removed-text-bg: #F9CFCB;
+    --cm-diff-removed-bg: rgba(207, 34, 46, 0.06);
+    --cm-diff-removed-text-bg: rgba(207, 34, 46, 0.14);
     --cm-diff-removed-border: #CF222E;
     --cm-diff-collapsed-bg: #F4F4F5;
     --cm-diff-collapsed-hover-bg: #E4E4E7;
@@ -103,11 +103,11 @@
     --cm-syntax-operator: #FF7B72;
     --cm-syntax-punctuation: #C9D1D9;
     --cm-syntax-invalid: #FF7B72;
-    --cm-diff-added-bg: #10231B;
-    --cm-diff-added-text-bg: #1F5B2E;
+    --cm-diff-added-bg: rgba(63, 185, 80, 0.10);
+    --cm-diff-added-text-bg: rgba(63, 185, 80, 0.22);
     --cm-diff-added-border: #3FB950;
-    --cm-diff-removed-bg: #2A1416;
-    --cm-diff-removed-text-bg: #642228;
+    --cm-diff-removed-bg: rgba(248, 81, 73, 0.09);
+    --cm-diff-removed-text-bg: rgba(248, 81, 73, 0.22);
     --cm-diff-removed-border: #F85149;
     --cm-diff-collapsed-bg: #17171E;
     --cm-diff-collapsed-hover-bg: #1E1E28;
@@ -265,8 +265,13 @@
 
   .cm-skill-editor.cm-skill-merge .cm-mergeView {
     height: 100%;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     background-color: var(--cm-bg);
+  }
+
+  .cm-skill-merge .cm-mergeView .cm-scroller {
+    overflow-y: visible;
   }
 
   .cm-skill-merge .cm-mergeViewEditors {
@@ -304,6 +309,7 @@
   .cm-skill-merge .cm-editor.cm-merge-b .cm-changedText {
     background-color: var(--cm-diff-added-text-bg);
     border-radius: 2px;
+    text-decoration: none;
   }
 
   .cm-skill-merge .cm-editor .cm-deletedChunk {
@@ -364,22 +370,30 @@
     border-right: 1px solid var(--color-border-faint);
   }
 
-  /* Scrollable host for read-only virtualized diffs: short diffs shrink to
-     their content, long diffs cap at a viewport and scroll inside. */
+  /* Single scroll host for read-only virtualized diffs: short diffs shrink to
+     their content, long diffs cap at a viewport and scroll inside. Split
+     MergeView panes must not scroll on their own, so both columns stay
+     vertically aligned under this one container. */
   .cm-doc-diff-surface {
+    max-height: min(72vh, 720px);
     min-height: 120px;
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
     background-color: var(--cm-bg);
+  }
+
+  .cm-doc-diff-surface .cm-mergeView {
+    height: auto;
+    overflow: visible;
   }
 
   .cm-doc-diff-surface .cm-editor {
     height: auto;
   }
 
-  .cm-doc-diff-surface .cm-scroller,
-  .cm-doc-diff-surface .cm-mergeView {
-    max-height: min(68vh, 680px);
-    overflow: auto;
+  .cm-doc-diff-surface .cm-scroller {
+    overflow-x: auto;
+    overflow-y: visible;
   }
 
   .cm-skill-merge .cm-chunkButtons,

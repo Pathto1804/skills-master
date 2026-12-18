@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, Columns2, Rows2 } from "lucide-react";
+import { ChevronRight, Columns2, Pencil, Rows2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../utils";
 import { DocumentDiffViewer, type DiffLayout } from "./DocumentDiffViewer";
@@ -10,6 +10,10 @@ interface Props {
   entries: SkillSourceDiffEntry[];
   /** More files differ than `entries` lists (the backend stops at its limit). */
   truncated?: boolean;
+  /** Controlled layout; when omitted a local toolbar switch is rendered. */
+  layout?: DiffLayout;
+  /** Opens the given file in the skill editor workbench. */
+  onEditFile?: (relativePath: string) => void;
   className?: string;
 }
 
@@ -28,10 +32,17 @@ function fitsBudget(entry: SkillSourceDiffEntry): boolean {
   return entry.content_kind !== "text" || !diffExceedsBudget(entry.original_text ?? "", entry.updated_text ?? "");
 }
 
-export function SkillSourceDiffViewer({ entries, truncated = false, className }: Props) {
+export function SkillSourceDiffViewer({
+  entries,
+  truncated = false,
+  layout: layoutProp,
+  onEditFile,
+  className,
+}: Props) {
   const { t } = useTranslation();
   const [openPath, setOpenPath] = useState<string | null>(null);
-  const [layout, setLayout] = useState<DiffLayout>("split");
+  const [internalLayout, setInternalLayout] = useState<DiffLayout>("split");
+  const layout = layoutProp ?? internalLayout;
 
   if (entries.length === 0) {
     return (
@@ -45,37 +56,39 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
 
   return (
     <div className={cn("space-y-4", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12px] text-muted">
-          {t("mySkills.sourceDiff.changedFiles", { count: entries.length })}
-        </span>
-        <div className="app-segmented">
-          <button
-            type="button"
-            aria-pressed={layout === "unified"}
-            onClick={() => setLayout("unified")}
-            className={cn(
-              "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
-              layout === "unified" && "app-segmented-button-active"
-            )}
-          >
-            <Rows2 className="h-3.5 w-3.5" />
-            {t("mySkills.localDiff.unified")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={layout === "split"}
-            onClick={() => setLayout("split")}
-            className={cn(
-              "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
-              layout === "split" && "app-segmented-button-active"
-            )}
-          >
-            <Columns2 className="h-3.5 w-3.5" />
-            {t("mySkills.localDiff.split")}
-          </button>
+      {layoutProp === undefined && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[12px] text-muted">
+            {t("mySkills.sourceDiff.changedFiles", { count: entries.length })}
+          </span>
+          <div className="app-segmented">
+            <button
+              type="button"
+              aria-pressed={layout === "unified"}
+              onClick={() => setInternalLayout("unified")}
+              className={cn(
+                "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                layout === "unified" && "app-segmented-button-active"
+              )}
+            >
+              <Rows2 className="h-3.5 w-3.5" />
+              {t("mySkills.localDiff.unified")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={layout === "split"}
+              onClick={() => setInternalLayout("split")}
+              className={cn(
+                "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                layout === "split" && "app-segmented-button-active"
+              )}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              {t("mySkills.localDiff.split")}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {(truncated || !expandAll) && (
         <div className="text-[12px] text-muted">
           {truncated
@@ -85,6 +98,8 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
       )}
       {entries.map((entry) => {
         const open = expandAll || openPath === entry.relative_path;
+        const canEdit =
+          !!onEditFile && entry.content_kind === "text" && entry.status !== "removed";
         const header = (
           <>
             {!expandAll && (
@@ -117,20 +132,36 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
           "flex w-full flex-wrap items-center gap-2 bg-surface px-3 py-2 text-left",
           open && "border-b border-border-subtle"
         );
+        const editButton = canEdit ? (
+          <button
+            type="button"
+            onClick={() => onEditFile!(entry.relative_path)}
+            className="app-button-secondary h-7 shrink-0 gap-1.5 px-2.5 py-0 text-[12px]"
+          >
+            <Pencil className="h-3 w-3" />
+            {t("mySkills.editor.edit")}
+          </button>
+        ) : null;
 
         return (
           <div key={entry.relative_path} className="overflow-hidden rounded-xl border border-border-subtle">
             {expandAll ? (
-              <div className={headerClass}>{header}</div>
+              <div className={headerClass}>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{header}</div>
+                {editButton}
+              </div>
             ) : (
-              <button
-                type="button"
-                className={cn(headerClass, "hover:bg-surface-hover")}
-                aria-expanded={open}
-                onClick={() => setOpenPath(open ? null : entry.relative_path)}
-              >
-                {header}
-              </button>
+              <div className={headerClass}>
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-md text-left hover:bg-surface-hover"
+                  aria-expanded={open}
+                  onClick={() => setOpenPath(open ? null : entry.relative_path)}
+                >
+                  {header}
+                </button>
+                {editButton}
+              </div>
             )}
 
             {open &&
@@ -140,6 +171,8 @@ export function SkillSourceDiffViewer({ entries, truncated = false, className }:
                   updated={entry.updated_text ?? ""}
                   filePath={entry.relative_path}
                   layout={layout}
+                  leftLabel={t("mySkills.sourceDiff.localLabel")}
+                  rightLabel={t("mySkills.sourceDiff.upstreamLabel")}
                   className="!rounded-none !border-0"
                 />
               ) : (

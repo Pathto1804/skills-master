@@ -377,18 +377,36 @@ export function SkillLocalDiffEditor({
 
       {/* Main Diff / Merge Editor */}
       {activeEntry && activeEntry.content_kind === "text" ? (
-        <MergeCodeMirrorSurface
-          key={`${activeEntry.relative_path}:${layout}`}
-          filePath={activeEntry.relative_path}
-          layout={layout}
-          baseText={baseText}
-          localText={draftText}
-          readOnly={!isTextEditable}
-          isDark={isDark}
-          revertHunkLabel={t("mySkills.localDiff.revertHunk")}
-          onChange={setDraftText}
-          onSave={() => void handleSave(false)}
-        />
+        <>
+          {layout === "split" && (
+            <div
+              data-testid="local-diff-split-header"
+              className="grid h-7 shrink-0 grid-cols-2 border-b border-border-subtle bg-bg-secondary text-[11px] font-medium text-muted"
+            >
+              <div className="flex min-w-0 items-center gap-1.5 px-3">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500/70" />
+                <span className="truncate">{t("mySkills.localDiff.baseline")}</span>
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5 border-l border-border-subtle px-3">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70" />
+                <span className="truncate">{t("mySkills.localDiff.local")}</span>
+              </div>
+            </div>
+          )}
+          <MergeCodeMirrorSurface
+            key={`${activeEntry.relative_path}:${layout}`}
+            filePath={activeEntry.relative_path}
+            layout={layout}
+            baseText={baseText}
+            localText={draftText}
+            readOnly={!isTextEditable}
+            isDark={isDark}
+            revertHunkLabel={t("mySkills.localDiff.revertHunk")}
+            collapsedLabel={t("mySkills.localDiff.collapsedUnchanged")}
+            onChange={setDraftText}
+            onSave={() => void handleSave(false)}
+          />
+        </>
       ) : activeEntry ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-bg-secondary px-4 py-10 text-center">
           <FileWarning className="h-6 w-6 text-muted" />
@@ -427,6 +445,7 @@ interface MergeSurfaceProps {
   readOnly: boolean;
   isDark: boolean;
   revertHunkLabel: string;
+  collapsedLabel: string;
   onChange: (next: string) => void;
   onSave: () => void;
 }
@@ -441,6 +460,7 @@ function MergeCodeMirrorSurface({
   readOnly,
   isDark,
   revertHunkLabel,
+  collapsedLabel,
   onChange,
   onSave,
 }: MergeSurfaceProps) {
@@ -484,6 +504,9 @@ function MergeCodeMirrorSurface({
     if (!parent) return;
 
     const langExt = isMarkdownPath(filePath) ? markdown() : [];
+    const phrases = EditorState.phrases.of({
+      "$ unchanged lines": collapsedLabel,
+    });
     const localThemeComp = new Compartment();
     const baseThemeComp = new Compartment();
     localThemeCompRef.current = localThemeComp;
@@ -514,6 +537,7 @@ function MergeCodeMirrorSurface({
       EditorState.readOnly.of(readOnly),
       EditorView.editable.of(!readOnly),
       localThemeComp.of(currentTheme),
+      phrases,
       saveKeymap,
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
@@ -579,6 +603,7 @@ function MergeCodeMirrorSurface({
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           baseThemeComp.of(currentTheme),
+          phrases,
         ],
       },
       b: {
@@ -606,7 +631,7 @@ function MergeCodeMirrorSurface({
       localViewRef.current = null;
       baseViewRef.current = null;
     };
-  }, [baseText, filePath, layout, readOnly, revertHunkLabel]);
+  }, [baseText, collapsedLabel, filePath, layout, readOnly, revertHunkLabel]);
 
   useEffect(() => {
     if (localText === lastEmittedValueRef.current) return;

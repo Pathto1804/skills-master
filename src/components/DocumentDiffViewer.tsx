@@ -19,6 +19,9 @@ interface DocumentDiffViewerProps {
   filePath?: string;
   /** Controlled layout; when omitted a compact Unified/Split switch is shown. */
   layout?: DiffLayout;
+  /** Split-only column identities rendered in a 28px header row above the diff. */
+  leftLabel?: string;
+  rightLabel?: string;
   className?: string;
 }
 
@@ -27,6 +30,8 @@ export function DocumentDiffViewer({
   updated,
   filePath,
   layout,
+  leftLabel,
+  rightLabel,
   className,
 }: DocumentDiffViewerProps) {
   const { t } = useTranslation();
@@ -58,6 +63,9 @@ export function DocumentDiffViewer({
       EditorView.lineWrapping,
       skillSyntaxHighlighting,
       createSkillEditorTheme(isDark),
+      EditorState.phrases.of({
+        "$ unchanged lines": t("mySkills.localDiff.collapsedUnchanged"),
+      }),
       ...(markdownEnabled ? [markdown()] : []),
     ];
 
@@ -93,7 +101,7 @@ export function DocumentDiffViewer({
     return () => {
       merge.destroy();
     };
-  }, [effectiveLayout, isDark, markdownEnabled, noChanges, original, tooLarge, updated]);
+  }, [effectiveLayout, isDark, markdownEnabled, noChanges, original, t, tooLarge, updated]);
 
   if (tooLarge) {
     return (
@@ -116,6 +124,21 @@ export function DocumentDiffViewer({
       data-testid="document-diff-viewer"
       className={cn("overflow-hidden rounded-xl border border-border-subtle bg-surface", className)}
     >
+      {effectiveLayout === "split" && (leftLabel || rightLabel) && (
+        <div
+          data-testid="diff-split-header"
+          className="grid h-7 grid-cols-2 border-b border-border-subtle bg-bg-secondary text-[11px] font-medium text-muted"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 px-3">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500/70" />
+            <span className="truncate">{leftLabel}</span>
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5 border-l border-border-subtle px-3">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70" />
+            <span className="truncate">{rightLabel}</span>
+          </div>
+        </div>
+      )}
       {layout === undefined && (
         <div className="flex items-center justify-end border-b border-border-subtle bg-surface px-2.5 py-1.5">
           <div className="app-segmented">
