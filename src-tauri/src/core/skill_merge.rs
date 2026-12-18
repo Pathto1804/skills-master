@@ -1,18 +1,23 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use git2::{DiffOptions, Patch};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use walkdir::WalkDir;
 
 use crate::commands::skills::{
-    git_source_from_skill, library_dir, managed_skill_by_id, resolve_skill_dir,
-    resync_copy_targets, staged_path_for, swap_skill_directory, upstream_absence_is_certain,
-    GitSkillSource, ManagedSkillDto,
+    cleanup_skill_directory_backup, git_source_from_skill, library_dir, managed_skill_by_id,
+    resolve_skill_dir, restore_skill_directory_backup, resync_copy_targets, staged_path_for,
+    swap_skill_directory_retaining_backup, upstream_absence_is_certain, GitSkillSource,
+    ManagedSkillDto,
 };
 use crate::core::content_hash::ContentEntry;
 use crate::core::error::AppError;
@@ -33,11 +38,14 @@ pub const MERGE_TEMP_PREFIX: &str = "skills-master-merge-";
 pub const MERGE_PLAN_STALE: &str = "MERGE_PLAN_STALE";
 pub const MERGE_CONFLICTS_UNRESOLVED: &str = "MERGE_CONFLICTS_UNRESOLVED";
 pub const MERGE_SOURCE_GONE: &str = "MERGE_SOURCE_GONE";
+pub const MERGE_PATH_CONFLICT: &str = "MERGE_PATH_CONFLICT";
+pub const MERGE_LOCAL_PATH_CONFLICT: &str = "MERGE_LOCAL_PATH_CONFLICT";
 
 const LOCAL_MARKER_LABEL: &str = "__SM_LOCAL__";
 const BASE_MARKER_LABEL: &str = "__SM_BASE__";
 const UPSTREAM_MARKER_LABEL: &str = "__SM_UPSTREAM__";
 const STALE_TEMP_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+const MERGE_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -129,14 +137,23 @@ struct MergeSessionFile {
 struct MergeSession {
     skill_id: String,
     local_hash: String,
+    local_tree_fingerprint: String,
+    source_type: String,
+    source_ref: Option<String>,
+    source_ref_resolved: Option<String>,
+    source_identity_subpath: Option<String>,
+    source_identity_branch: Option<String>,
+    source_revision: Option<String>,
     upstream_revision: String,
     source_clone_url: String,
     source_subpath: Option<String>,
     source_branch: Option<String>,
     upstream_temp_dir: PathBuf,
+    upstream_skill_dir: PathBuf,
     files: HashMap<String, MergeSessionFile>,
     all_plan_paths: Vec<String>,
-    created_at_ms: i64,
+    applying: bool,
+    cancel_pending: bool,
 }
 
 struct TempDirGuard {
@@ -156,20 +173,70 @@ impl TempDirGuard {
 
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
-        if self.armed && self.path.exists() {
-            let _ = fs::remove_dir_all(&self.path);
+        if self.armed {
+            if let Err(error) = remove_any_path(&self.path) {
+                log::warn!(
+                    "Failed to clean merge temporary path {}: {}",
+                    self.path.display(),
+                    error
+                );
+            }
         }
     }
 }
 
 static MERGE_SESSIONS: OnceLock<Mutex<HashMap<String, MergeSession>>> = OnceLock::new();
+static PREPARE_CANCELLATIONS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
 
 fn merge_sessions() -> &'static Mutex<HashMap<String, MergeSession>> {
     MERGE_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn allocate_merge_temp_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("{MERGE_TEMP_PREFIX}{}", uuid::Uuid::new_v4()))
+fn prepare_cancellations() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    PREPARE_CANCELLATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn register_prepare_cancellation(request_id: &str) -> Result<Arc<AtomicBool>, AppError> {
+    let mut requests = prepare_cancellations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if requests.contains_key(request_id) {
+        return Err(AppError::invalid_input(
+            "Merge preparation request already exists",
+        ));
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    requests.insert(request_id.to_string(), cancel.clone());
+    Ok(cancel)
+}
+
+pub(crate) fn finish_prepare_cancellation(request_id: &str) {
+    prepare_cancellations()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(request_id);
+}
+
+fn create_merge_temp_root() -> Result<PathBuf, AppError> {
+    for _ in 0..5 {
+        let path =
+            std::env::temp_dir().join(format!("{MERGE_TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
+        #[allow(unused_mut)]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(AppError::io(error)),
+        }
+    }
+    Err(AppError::internal(
+        "Could not allocate a unique merge temp directory",
+    ))
 }
 
 /// Best-effort startup sweep of abandoned `skills-master-merge-*` temp dirs.
@@ -223,16 +290,316 @@ pub(crate) fn cleanup_stale_merge_temp_dirs_in(root: &Path, max_age: Duration) {
 }
 
 pub fn cancel_skill_update_merge(plan_token: &str) -> Result<(), AppError> {
-    let removed = {
-        let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
-        sessions.remove(plan_token)
-    };
-    if let Some(session) = removed {
-        if session.upstream_temp_dir.exists() {
-            fs::remove_dir_all(&session.upstream_temp_dir).map_err(AppError::io)?;
+    cancel_skill_update_merge_request(Some(plan_token), None)
+}
+
+pub fn cancel_skill_update_merge_request(
+    plan_token: Option<&str>,
+    request_id: Option<&str>,
+) -> Result<(), AppError> {
+    if let Some(request_id) = request_id {
+        if let Some(cancel) = prepare_cancellations()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(request_id)
+        {
+            cancel.store(true, Ordering::SeqCst);
         }
     }
+
+    let removed = if let Some(plan_token) = plan_token {
+        let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
+        match sessions.get_mut(plan_token) {
+            Some(session) if session.applying => {
+                session.cancel_pending = true;
+                None
+            }
+            Some(_) => sessions.remove(plan_token),
+            None => None,
+        }
+    } else {
+        None
+    };
+    if let Some(session) = removed {
+        remove_any_path(&session.upstream_temp_dir)?;
+    }
     Ok(())
+}
+
+struct RetainedPath {
+    target: PathBuf,
+    backup: Option<PathBuf>,
+    armed: bool,
+}
+
+impl RetainedPath {
+    fn retain(target: PathBuf) -> Result<Self, AppError> {
+        let backup = if merge_path_exists(&target)? {
+            let name = target
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "merge-state".to_string());
+            let backup =
+                target.with_file_name(format!(".{name}.merge-backup-{}", uuid::Uuid::new_v4()));
+            fs::rename(&target, &backup).map_err(AppError::io)?;
+            Some(backup)
+        } else {
+            None
+        };
+        Ok(Self {
+            target,
+            backup,
+            armed: true,
+        })
+    }
+
+    fn restore(&mut self) -> Result<(), AppError> {
+        let Some(backup) = self.backup.as_ref() else {
+            remove_any_path(&self.target)?;
+            self.armed = false;
+            return Ok(());
+        };
+        let displaced = self.target.with_file_name(format!(
+            ".{}.rollback-{}",
+            self.target
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "merge-state".to_string()),
+            uuid::Uuid::new_v4()
+        ));
+        let moved_target = if merge_path_exists(&self.target)? {
+            fs::rename(&self.target, &displaced).map_err(AppError::io)?;
+            true
+        } else {
+            false
+        };
+        if let Err(restore_error) = fs::rename(backup, &self.target) {
+            let recover_target_error = if moved_target {
+                fs::rename(&displaced, &self.target).err()
+            } else {
+                None
+            };
+            return match recover_target_error {
+                Some(recover_target_error) => Err(AppError::internal(format!(
+                    "Failed to restore {}: {restore_error}; failed to restore the replacement: {recover_target_error}",
+                    self.target.display()
+                ))),
+                None => Err(AppError::internal(format!(
+                    "Failed to restore {}: {restore_error}",
+                    self.target.display()
+                ))),
+            };
+        }
+        self.armed = false;
+        if moved_target {
+            remove_any_path(&displaced)?;
+        }
+        Ok(())
+    }
+
+    fn commit_cleanup(&mut self) -> Result<(), AppError> {
+        self.armed = false;
+        if let Some(backup) = self.backup.as_ref() {
+            remove_any_path(backup)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RetainedPath {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Err(error) = self.restore() {
+                log::error!(
+                    "Failed to restore merge state path {} during cleanup: {}",
+                    self.target.display(),
+                    error
+                );
+            }
+        }
+    }
+}
+
+fn remove_any_path(path: &Path) -> Result<(), AppError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(AppError::io(error)),
+    };
+    if meta.file_type().is_symlink() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTypeExt;
+            if meta.file_type().is_symlink_dir() {
+                fs::remove_dir(path).map_err(AppError::io)
+            } else {
+                fs::remove_file(path).map_err(AppError::io)
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            fs::remove_file(path).map_err(AppError::io)
+        }
+    } else if meta.is_dir() {
+        fs::remove_dir_all(path).map_err(AppError::io)
+    } else {
+        fs::remove_file(path).map_err(AppError::io)
+    }
+}
+
+fn merge_path_exists(path: &Path) -> Result<bool, AppError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AppError::io(error)),
+    }
+}
+
+#[derive(Clone)]
+struct ApplySessionSnapshot {
+    local_hash: String,
+    local_tree_fingerprint: String,
+    source_type: String,
+    source_ref: Option<String>,
+    source_ref_resolved: Option<String>,
+    source_identity_subpath: Option<String>,
+    source_identity_branch: Option<String>,
+    source_revision: Option<String>,
+    upstream_revision: String,
+    source_clone_url: String,
+    source_subpath: Option<String>,
+    source_branch: Option<String>,
+    upstream_temp_dir: PathBuf,
+    upstream_skill_dir: PathBuf,
+    files: HashMap<String, MergeSessionFile>,
+    all_plan_paths: Vec<String>,
+}
+
+struct ApplyingSessionGuard {
+    plan_token: String,
+    active: bool,
+}
+
+impl ApplyingSessionGuard {
+    fn begin(plan_token: &str, skill_id: &str) -> Result<(Self, ApplySessionSnapshot), AppError> {
+        let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
+        let session = sessions.get_mut(plan_token).ok_or_else(|| {
+            AppError::not_found(format!(
+                "{MERGE_PLAN_STALE}: Merge session not found or expired"
+            ))
+        })?;
+        if session.skill_id != skill_id {
+            return Err(AppError::invalid_input(
+                "Merge session does not match target skill",
+            ));
+        }
+        if session.applying {
+            return Err(AppError::invalid_input(
+                "Merge session is already being applied",
+            ));
+        }
+        session.applying = true;
+        let snapshot = ApplySessionSnapshot {
+            local_hash: session.local_hash.clone(),
+            local_tree_fingerprint: session.local_tree_fingerprint.clone(),
+            source_type: session.source_type.clone(),
+            source_ref: session.source_ref.clone(),
+            source_ref_resolved: session.source_ref_resolved.clone(),
+            source_identity_subpath: session.source_identity_subpath.clone(),
+            source_identity_branch: session.source_identity_branch.clone(),
+            source_revision: session.source_revision.clone(),
+            upstream_revision: session.upstream_revision.clone(),
+            source_clone_url: session.source_clone_url.clone(),
+            source_subpath: session.source_subpath.clone(),
+            source_branch: session.source_branch.clone(),
+            upstream_temp_dir: session.upstream_temp_dir.clone(),
+            upstream_skill_dir: session.upstream_skill_dir.clone(),
+            files: session.files.clone(),
+            all_plan_paths: session.all_plan_paths.clone(),
+        };
+        Ok((
+            Self {
+                plan_token: plan_token.to_string(),
+                active: true,
+            },
+            snapshot,
+        ))
+    }
+
+    fn finish_success(&mut self) {
+        let removed = merge_sessions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.plan_token);
+        self.active = false;
+        if let Some(session) = removed {
+            if let Err(error) = remove_any_path(&session.upstream_temp_dir) {
+                log::warn!(
+                    "Failed to remove applied merge temp directory {}: {error}",
+                    session.upstream_temp_dir.display()
+                );
+            }
+        }
+    }
+
+    fn finish_failure(&mut self) -> Result<(), AppError> {
+        let removed = {
+            let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
+            match sessions.get_mut(&self.plan_token) {
+                Some(session) if session.cancel_pending => sessions.remove(&self.plan_token),
+                Some(session) => {
+                    session.applying = false;
+                    None
+                }
+                None => None,
+            }
+        };
+        self.active = false;
+        if let Some(session) = removed {
+            remove_any_path(&session.upstream_temp_dir)?;
+        }
+        Ok(())
+    }
+
+    fn discard(&mut self) -> Result<(), AppError> {
+        let removed = merge_sessions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.plan_token);
+        self.active = false;
+        if let Some(session) = removed {
+            remove_any_path(&session.upstream_temp_dir)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ApplyingSessionGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let removed = {
+            let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
+            match sessions.get_mut(&self.plan_token) {
+                Some(session) if session.cancel_pending => sessions.remove(&self.plan_token),
+                Some(session) => {
+                    session.applying = false;
+                    None
+                }
+                None => None,
+            }
+        };
+        if let Some(session) = removed {
+            if let Err(error) = remove_any_path(&session.upstream_temp_dir) {
+                log::warn!(
+                    "Failed to clean canceled merge temp directory {}: {}",
+                    session.upstream_temp_dir.display(),
+                    error
+                );
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +793,7 @@ fn run_diff3_merge(
     local_lf: &str,
     base_lf: &str,
     upstream_lf: &str,
+    cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<(String, usize), AppError> {
     let dir = tempfile::tempdir().map_err(AppError::io)?;
     let local_path = dir.path().join("local");
@@ -436,27 +804,111 @@ fn run_diff3_merge(
     fs::write(&base_path, base_lf.as_bytes()).map_err(AppError::io)?;
     fs::write(&upstream_path, upstream_lf.as_bytes()).map_err(AppError::io)?;
 
-    let out = git_command()
-        .args(["merge-file", "--diff3", "-p", "-L", LOCAL_MARKER_LABEL, "-L", BASE_MARKER_LABEL, "-L", UPSTREAM_MARKER_LABEL])
+    let mut command = git_command();
+    command
+        .args([
+            "merge-file",
+            "--diff3",
+            "-p",
+            "-L",
+            LOCAL_MARKER_LABEL,
+            "-L",
+            BASE_MARKER_LABEL,
+            "-L",
+            UPSTREAM_MARKER_LABEL,
+        ])
         .arg(&local_path)
         .arg(&base_path)
-        .arg(&upstream_path)
-        .output()
-        .map_err(|e| AppError::git(format!("Failed to execute git merge-file: {e}")))?;
+        .arg(&upstream_path);
+    let (status, stdout, stderr) = run_merge_subprocess(command, cancel, MERGE_FILE_TIMEOUT)?;
 
-    let code = out.status.code().unwrap_or(255);
+    let code = status.code().unwrap_or(255);
     if !(0..=127).contains(&code) {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(AppError::git(format!(
             "git merge-file failed with exit code {code}: {stderr}"
         )));
     }
 
-    let merged = String::from_utf8(out.stdout)
-        .map_err(|e| AppError::internal(format!("git merge-file produced non-UTF-8 output: {e}")))?;
+    let merged = String::from_utf8(stdout).map_err(|e| {
+        AppError::internal(format!("git merge-file produced non-UTF-8 output: {e}"))
+    })?;
     Ok((merged, code as usize))
 }
 
+fn run_merge_subprocess(
+    mut command: Command,
+    cancel: Option<&Arc<AtomicBool>>,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), AppError> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err(AppError::git("Merge operation cancelled"));
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| AppError::git(format!("Failed to execute git merge-file: {e}")))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stream) = stdout {
+            let _ = stream.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stream) = stderr {
+            let _ = stream.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let deadline = std::time::Instant::now() + timeout;
+
+    loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            let _ = stderr_thread.join();
+            return Err(AppError::git("Merge operation cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Ok((
+                    status,
+                    stdout_thread.join().unwrap_or_default(),
+                    stderr_thread.join().unwrap_or_default(),
+                ));
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(AppError::git(format!(
+                    "git merge-file timed out after {} seconds",
+                    timeout.as_secs()
+                )));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(AppError::git(format!(
+                    "Failed to wait for git merge-file: {error}"
+                )));
+            }
+        }
+    }
+}
 fn parse_diff3_output_hunks(diff3_text: &str, id_prefix: &str) -> Vec<MergeHunkDto> {
     let lines = split_lf_lines(diff3_text);
     let mut hunks = Vec::new();
@@ -606,6 +1058,7 @@ fn build_three_way_hunks(
     upstream_lf: &str,
     whole_diff3: &str,
     whole_conflicts: usize,
+    cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<Vec<MergeHunkDto>, AppError> {
     let base_lines = split_lf_lines(base_lf);
     let local_lines = split_lf_lines(local_lf);
@@ -761,7 +1214,7 @@ fn build_three_way_hunks(
             let b_str = join_lf_lines(&b_slice, !b_slice.is_empty());
             let l_str = join_lf_lines(&l_slice, !l_slice.is_empty());
             let u_str = join_lf_lines(&u_slice, !u_slice.is_empty());
-            let (slice_diff3, slice_conflicts) = run_diff3_merge(&l_str, &b_str, &u_str)?;
+            let (slice_diff3, slice_conflicts) = run_diff3_merge(&l_str, &b_str, &u_str, cancel)?;
             if slice_conflicts == 0 {
                 let merged_slice = split_lf_lines(&slice_diff3);
                 let kind = if merged_slice == l_slice {
@@ -835,11 +1288,327 @@ fn index_entries(dir: &Path) -> BTreeMap<String, ContentEntry> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalTreeEntryKind {
+    Directory,
+    File,
+    Link,
+}
+
+#[derive(Debug)]
+struct LocalTreeEntry {
+    relative_path: String,
+    relative_path_os: PathBuf,
+    path: PathBuf,
+    kind: LocalTreeEntryKind,
+}
+
+fn relative_path_for_merge(root: &Path, path: &Path) -> Result<String, AppError> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| AppError::invalid_input("Local skill entry escaped its root"))?
+        .to_string_lossy()
+        .into_owned();
+    #[cfg(windows)]
+    let relative = relative.replace('\\', "/");
+    Ok(relative)
+}
+
+fn hash_os_str(hasher: &mut Sha256, value: &OsStr) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = value.as_bytes();
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let encoded: Vec<u16> = value.encode_wide().collect();
+        hasher.update((encoded.len() as u64).to_le_bytes());
+        for unit in encoded {
+            hasher.update(unit.to_le_bytes());
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let text = value.to_string_lossy();
+        hasher.update((text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+    }
+}
+
+fn is_reparse_link(path: &Path, file_type: &fs::FileType) -> bool {
+    if file_type.is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.file_attributes() & 0x400 != 0);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn collect_local_tree_entries(root: &Path) -> Result<Vec<LocalTreeEntry>, AppError> {
+    let root_meta = fs::symlink_metadata(root).map_err(AppError::io)?;
+    if is_reparse_link(root, &root_meta.file_type()) {
+        return Err(AppError::invalid_input(
+            "Refusing to merge through a linked skill root",
+        ));
+    }
+    let mut entries = Vec::new();
+    for item in WalkDir::new(root)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .skip(1)
+    {
+        let entry = item.map_err(|e| {
+            AppError::io(std::io::Error::other(format!(
+                "Failed to enumerate local skill tree: {e}"
+            )))
+        })?;
+        let metadata = fs::symlink_metadata(entry.path()).map_err(AppError::io)?;
+        let kind = if is_reparse_link(entry.path(), &metadata.file_type()) {
+            LocalTreeEntryKind::Link
+        } else if metadata.is_dir() {
+            LocalTreeEntryKind::Directory
+        } else if metadata.is_file() {
+            LocalTreeEntryKind::File
+        } else {
+            continue;
+        };
+        entries.push(LocalTreeEntry {
+            relative_path: relative_path_for_merge(root, entry.path())?,
+            relative_path_os: entry
+                .path()
+                .strip_prefix(root)
+                .map_err(|_| AppError::invalid_input("Local skill entry escaped its root"))?
+                .to_path_buf(),
+            path: entry.into_path(),
+            kind,
+        });
+    }
+    Ok(entries)
+}
+
+fn local_tree_fingerprint(root: &Path) -> Result<String, AppError> {
+    let entries = collect_local_tree_entries(root)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"merge-tree-root");
+    let root_metadata = fs::symlink_metadata(root).map_err(AppError::io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        hasher.update((root_metadata.permissions().mode() & 0o7777).to_le_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        hasher.update(root_metadata.file_attributes().to_le_bytes());
+    }
+    for entry in entries {
+        hash_os_str(&mut hasher, entry.relative_path_os.as_os_str());
+        hasher.update([match entry.kind {
+            LocalTreeEntryKind::Directory => 1,
+            LocalTreeEntryKind::File => 2,
+            LocalTreeEntryKind::Link => 3,
+        }]);
+        match entry.kind {
+            LocalTreeEntryKind::Directory => {
+                let metadata = fs::symlink_metadata(&entry.path).map_err(AppError::io)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    hasher.update((metadata.permissions().mode() & 0o7777).to_le_bytes());
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    hasher.update(metadata.file_attributes().to_le_bytes());
+                }
+            }
+            LocalTreeEntryKind::File => {
+                let metadata = fs::symlink_metadata(&entry.path).map_err(AppError::io)?;
+                hasher.update(metadata.len().to_le_bytes());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    hasher.update((metadata.permissions().mode() & 0o7777).to_le_bytes());
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    hasher.update(metadata.file_attributes().to_le_bytes());
+                }
+                let mut file = fs::File::open(&entry.path).map_err(AppError::io)?;
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    let read = file.read(&mut buffer).map_err(AppError::io)?;
+                    if read == 0 {
+                        break;
+                    }
+                    hasher.update(&buffer[..read]);
+                }
+            }
+            LocalTreeEntryKind::Link => {
+                let target = fs::read_link(&entry.path).map_err(AppError::io)?;
+                hash_os_str(&mut hasher, target.as_os_str());
+            }
+        }
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn path_prefix_conflict(left: &str, right: &str) -> bool {
+    left == right
+        || left
+            .strip_prefix(right)
+            .is_some_and(|tail| tail.starts_with('/'))
+        || right
+            .strip_prefix(left)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+fn validate_no_file_directory_conflicts(paths: &[String]) -> Result<(), AppError> {
+    let mut sorted = paths.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    for (index, left) in sorted.iter().enumerate() {
+        if let Some(right) = sorted[index + 1..]
+            .iter()
+            .find(|right| right.starts_with(&format!("{left}/")))
+        {
+            return Err(AppError::invalid_input(format!(
+                "{MERGE_PATH_CONFLICT}: file path '{left}' conflicts with descendant '{right}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_untracked_tree_does_not_conflict(
+    entries: &[LocalTreeEntry],
+    local_content: &BTreeMap<String, ContentEntry>,
+    plan_paths: &[String],
+) -> Result<(), AppError> {
+    for entry in entries {
+        for planned in plan_paths {
+            if !path_prefix_conflict(&entry.relative_path, planned) {
+                continue;
+            }
+            let is_exact_managed_file = entry.relative_path == *planned
+                && entry.kind == LocalTreeEntryKind::File
+                && local_content.contains_key(planned);
+            if is_exact_managed_file {
+                continue;
+            }
+            let is_parent_directory = entry.kind == LocalTreeEntryKind::Directory
+                && planned
+                    .strip_prefix(&entry.relative_path)
+                    .is_some_and(|tail| tail.starts_with('/'));
+            if is_parent_directory {
+                continue;
+            }
+            return Err(AppError::invalid_input(format!(
+                "{MERGE_LOCAL_PATH_CONFLICT}: local path '{}' conflicts with merge target '{}'",
+                entry.relative_path, planned
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn copy_local_tree_entries(
+    local_root: &Path,
+    entries: &[LocalTreeEntry],
+    local_content: &BTreeMap<String, ContentEntry>,
+    plan_paths: &[String],
+    staged_root: &Path,
+) -> Result<(), AppError> {
+    let _ = local_root;
+    ensure_untracked_tree_does_not_conflict(entries, local_content, plan_paths)?;
+    let plan_set: HashSet<&str> = plan_paths.iter().map(String::as_str).collect();
+    let mut directories = Vec::new();
+    for entry in entries {
+        let exact_plan_target = plan_set.contains(entry.relative_path.as_str());
+        if exact_plan_target {
+            continue;
+        }
+        let destination = staged_root.join(&entry.relative_path_os);
+        if !path_guard::is_path_safe(staged_root, &destination) {
+            return Err(AppError::invalid_input(format!(
+                "Unsafe staged path '{}'",
+                entry.relative_path
+            )));
+        }
+        match entry.kind {
+            LocalTreeEntryKind::Directory => {
+                fs::create_dir_all(&destination).map_err(AppError::io)?;
+                directories.push((entry.path.clone(), destination));
+            }
+            LocalTreeEntryKind::File => {
+                if local_content.contains_key(&entry.relative_path) && exact_plan_target {
+                    continue;
+                }
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent).map_err(AppError::io)?;
+                }
+                copy_file_preserving_mode(&entry.path, &destination)?;
+            }
+            LocalTreeEntryKind::Link => {
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent).map_err(AppError::io)?;
+                }
+                let target = fs::read_link(&entry.path).map_err(AppError::io)?;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, &destination).map_err(AppError::io)?;
+                #[cfg(windows)]
+                {
+                    if fs::metadata(&entry.path).is_ok_and(|meta| meta.is_dir()) {
+                        let target = if target.is_absolute() {
+                            target
+                        } else {
+                            entry.path.parent().unwrap_or(Path::new("")).join(target)
+                        };
+                        junction::create(&target, &destination).map_err(AppError::io)?;
+                    } else {
+                        std::os::windows::fs::symlink_file(&target, &destination)
+                            .map_err(AppError::io)?;
+                    }
+                }
+            }
+        }
+    }
+    for (source, destination) in directories.into_iter().rev() {
+        let permissions = fs::symlink_metadata(source)
+            .map_err(AppError::io)?
+            .permissions();
+        fs::set_permissions(destination, permissions).map_err(AppError::io)?;
+    }
+    #[cfg(unix)]
+    {
+        let permissions = fs::symlink_metadata(local_root)
+            .map_err(AppError::io)?
+            .permissions();
+        fs::set_permissions(staged_root, permissions).map_err(AppError::io)?;
+    }
+    Ok(())
+}
+
 fn classify_file_entry(
     rel: &str,
     base_entry: Option<&ContentEntry>,
     local_entry: Option<&ContentEntry>,
     upstream_entry: Option<&ContentEntry>,
+    cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<Option<(MergeFileEntryDto, MergeSessionFile)>, AppError> {
     let base_content = base_entry.map(read_merge_file).transpose()?;
     let local_content = local_entry.map(read_merge_file).transpose()?;
@@ -857,9 +1626,27 @@ fn classify_file_entry(
     let upstream_exec = upstream_entry.is_some_and(ContentEntry::is_executable);
 
     let trailing_newline = match (&local_content, &upstream_content, &base_content) {
-        (Some(FileContent::Text { trailing_newline, .. }), _, _) => *trailing_newline,
-        (_, Some(FileContent::Text { trailing_newline, .. }), _) => *trailing_newline,
-        (_, _, Some(FileContent::Text { trailing_newline, .. })) => *trailing_newline,
+        (
+            Some(FileContent::Text {
+                trailing_newline, ..
+            }),
+            _,
+            _,
+        ) => *trailing_newline,
+        (
+            _,
+            Some(FileContent::Text {
+                trailing_newline, ..
+            }),
+            _,
+        ) => *trailing_newline,
+        (
+            _,
+            _,
+            Some(FileContent::Text {
+                trailing_newline, ..
+            }),
+        ) => *trailing_newline,
         _ => true,
     };
 
@@ -915,7 +1702,10 @@ fn classify_file_entry(
                 upstream_exists: false,
                 has_trailing_newline: trailing_newline,
             };
-            Ok(Some((entry, make_session_file(MergeFileKind::LocalAdded, is_binary))))
+            Ok(Some((
+                entry,
+                make_session_file(MergeFileKind::LocalAdded, is_binary),
+            )))
         }
         (None, None, Some((_, u_c))) => {
             let (is_binary, upstream_text, hunks) = match u_c {
@@ -950,7 +1740,10 @@ fn classify_file_entry(
                 upstream_exists: true,
                 has_trailing_newline: trailing_newline,
             };
-            Ok(Some((entry, make_session_file(MergeFileKind::UpstreamOnly, is_binary))))
+            Ok(Some((
+                entry,
+                make_session_file(MergeFileKind::UpstreamOnly, is_binary),
+            )))
         }
         (Some((b_e, b_c)), Some((l_e, l_c)), None) => {
             let local_matches_base = files_equivalent(b_c, l_c, &b_e.path, &l_e.path);
@@ -996,7 +1789,10 @@ fn classify_file_entry(
                     make_session_file(MergeFileKind::UpstreamDeleted, is_binary),
                 )))
             } else {
-                let l_lines = local_text.as_deref().map(split_lf_lines).unwrap_or_default();
+                let l_lines = local_text
+                    .as_deref()
+                    .map(split_lf_lines)
+                    .unwrap_or_default();
                 let hunks = if is_binary {
                     Vec::new()
                 } else {
@@ -1156,6 +1952,7 @@ fn classify_file_entry(
                 l_c,
                 u_c,
                 trailing_newline,
+                cancel,
                 make_session_file,
             )
         }
@@ -1295,6 +2092,7 @@ fn classify_file_entry(
                 l_c,
                 u_c,
                 trailing_newline,
+                cancel,
                 make_session_file,
             )
         }
@@ -1308,12 +2106,14 @@ fn classify_three_way_text_or_binary(
     l_c: &FileContent,
     u_c: &FileContent,
     trailing_newline: bool,
+    cancel: Option<&Arc<AtomicBool>>,
     make_session_file: impl Fn(MergeFileKind, bool) -> MergeSessionFile,
 ) -> Result<Option<(MergeFileEntryDto, MergeSessionFile)>, AppError> {
     match (l_c, u_c) {
         (FileContent::Text { lf: l_lf, .. }, FileContent::Text { lf: u_lf, .. }) => {
-            let (whole_diff3, conflicts) = run_diff3_merge(l_lf, base_lf, u_lf)?;
-            let hunks = build_three_way_hunks(base_lf, l_lf, u_lf, &whole_diff3, conflicts)?;
+            let (whole_diff3, conflicts) = run_diff3_merge(l_lf, base_lf, u_lf, cancel)?;
+            let hunks =
+                build_three_way_hunks(base_lf, l_lf, u_lf, &whole_diff3, conflicts, cancel)?;
             if conflicts == 0 {
                 let entry = MergeFileEntryDto {
                     relative_path: rel.to_string(),
@@ -1401,21 +2201,30 @@ pub fn prepare_skill_update_merge(
 
     let git_source = git_source_from_skill(&skill)?;
     git_fetcher::validate_git_url(&git_source.clone_url).map_err(AppError::git)?;
-    let remote_revision = git_fetcher::resolve_remote_revision(
+    let remote_revision = match git_fetcher::resolve_remote_revision_cancellable(
         &git_source.clone_url,
         git_source.branch.as_deref(),
         proxy_config,
-    )
-    .map_err(|e| {
-        let message = e.to_string();
-        let _ = store.update_skill_check_state(
-            skill_id,
-            skill.remote_revision.as_deref(),
-            "error",
-            Some(&message),
-        );
-        AppError::git(message)
-    })?;
+        cancel,
+    ) {
+        Ok(revision) => revision,
+        Err(error)
+            if error.to_string().contains("cancelled")
+                || error.to_string().contains("canceled") =>
+        {
+            return Err(AppError::classify_git_error(error));
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let _ = store.update_skill_check_state(
+                skill_id,
+                skill.remote_revision.as_deref(),
+                "error",
+                Some(&message),
+            );
+            return Err(AppError::git(message));
+        }
+    };
 
     let clone_temp_dir = git_fetcher::clone_repo_ref_scoped(
         &git_source.clone_url,
@@ -1427,10 +2236,20 @@ pub fn prepare_skill_update_merge(
     )
     .map_err(AppError::classify_git_error)?;
 
-    let upstream_clean_dir = allocate_merge_temp_dir();
-    let mut temp_guard = TempDirGuard::new(upstream_clean_dir.clone());
+    let merge_temp_root = match create_merge_temp_root() {
+        Ok(path) => path,
+        Err(error) => {
+            git_fetcher::cleanup_temp(&clone_temp_dir);
+            return Err(error);
+        }
+    };
+    let mut temp_guard = TempDirGuard::new(merge_temp_root.clone());
+    let upstream_clean_dir = merge_temp_root.join("upstream");
 
     let resolved_res = (|| -> Result<Option<String>, AppError> {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            return Err(AppError::git("Merge preparation cancelled"));
+        }
         git_fetcher::checkout_revision(&clone_temp_dir, &remote_revision).map_err(AppError::git)?;
         let skill_dir = match resolve_skill_dir(
             &clone_temp_dir,
@@ -1464,17 +2283,20 @@ pub fn prepare_skill_update_merge(
         effective_source.subpath = resolved_subpath;
     }
 
-    let plan = prepare_merge_plan_with_upstream_dir(
+    let plan = prepare_merge_plan_with_upstream_dir_and_root(
         store,
         &skill,
         &effective_source,
         &remote_revision,
         upstream_clean_dir,
+        merge_temp_root,
+        cancel,
     )?;
     temp_guard.release();
     Ok(plan)
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_merge_plan_with_upstream_dir(
     store: &SkillStore,
     skill: &SkillRecord,
@@ -1482,7 +2304,28 @@ pub(crate) fn prepare_merge_plan_with_upstream_dir(
     upstream_revision: &str,
     upstream_clean_dir: PathBuf,
 ) -> Result<MergePlanDto, AppError> {
-    let mut temp_guard = TempDirGuard::new(upstream_clean_dir.clone());
+    let temp_root = upstream_clean_dir.clone();
+    prepare_merge_plan_with_upstream_dir_and_root(
+        store,
+        skill,
+        git_source,
+        upstream_revision,
+        upstream_clean_dir,
+        temp_root,
+        None,
+    )
+}
+
+fn prepare_merge_plan_with_upstream_dir_and_root(
+    store: &SkillStore,
+    skill: &SkillRecord,
+    git_source: &GitSkillSource,
+    upstream_revision: &str,
+    upstream_clean_dir: PathBuf,
+    temp_root: PathBuf,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<MergePlanDto, AppError> {
+    let mut temp_guard = TempDirGuard::new(temp_root.clone());
     let central_dir = library_dir(&skill.central_path)?;
     if !baseline::has_baseline(&skill.id) {
         return Err(AppError::not_found(
@@ -1491,6 +2334,7 @@ pub(crate) fn prepare_merge_plan_with_upstream_dir(
     }
     let base_dir = baseline::baseline_dir(&skill.id);
     let local_hash = content_hash::hash_directory(&central_dir).map_err(AppError::io)?;
+    let local_tree_fingerprint = local_tree_fingerprint(&central_dir)?;
 
     let base_map = index_entries(&base_dir);
     let local_map = index_entries(&central_dir);
@@ -1504,6 +2348,9 @@ pub(crate) fn prepare_merge_plan_with_upstream_dir(
         .collect();
     all_paths.sort();
     all_paths.dedup();
+    validate_no_file_directory_conflicts(&all_paths)?;
+    let local_tree_entries = collect_local_tree_entries(&central_dir)?;
+    ensure_untracked_tree_does_not_conflict(&local_tree_entries, &local_map, &all_paths)?;
 
     let mut files = Vec::new();
     let mut session_files = HashMap::new();
@@ -1511,11 +2358,15 @@ pub(crate) fn prepare_merge_plan_with_upstream_dir(
     let mut conflict_count = 0usize;
 
     for rel in all_paths {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            return Err(AppError::git("Merge preparation cancelled"));
+        }
         if let Some((entry, session_file)) = classify_file_entry(
             &rel,
             base_map.get(&rel),
             local_map.get(&rel),
             upstream_map.get(&rel),
+            cancel,
         )? {
             if matches!(
                 entry.kind,
@@ -1547,23 +2398,38 @@ pub(crate) fn prepare_merge_plan_with_upstream_dir(
     let session = MergeSession {
         skill_id: skill.id.clone(),
         local_hash,
+        local_tree_fingerprint,
+        source_type: skill.source_type.clone(),
+        source_ref: skill.source_ref.clone(),
+        source_ref_resolved: skill.source_ref_resolved.clone(),
+        source_identity_subpath: skill.source_subpath.clone(),
+        source_identity_branch: skill.source_branch.clone(),
+        source_revision: skill.source_revision.clone(),
         upstream_revision: upstream_revision.to_string(),
         source_clone_url: git_source.clone_url.clone(),
         source_subpath: git_source.subpath.clone(),
         source_branch: git_source.branch.clone(),
-        upstream_temp_dir: upstream_clean_dir,
+        upstream_temp_dir: temp_root,
+        upstream_skill_dir: upstream_clean_dir,
         files: session_files,
         all_plan_paths,
-        created_at_ms: chrono::Utc::now().timestamp_millis(),
+        applying: false,
+        cancel_pending: false,
     };
 
     let stale_dirs: Vec<PathBuf> = {
         let mut sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
         let old_tokens: Vec<String> = sessions
             .iter()
-            .filter(|(_, s)| s.skill_id == skill.id)
+            .filter(|(_, s)| s.skill_id == skill.id && !s.applying)
             .map(|(k, _)| k.clone())
             .collect();
+        for session in sessions
+            .values_mut()
+            .filter(|s| s.skill_id == skill.id && s.applying)
+        {
+            session.cancel_pending = true;
+        }
         let mut dirs = Vec::new();
         for tok in old_tokens {
             if let Some(old) = sessions.remove(&tok) {
@@ -1623,6 +2489,50 @@ fn copy_file_preserving_mode(src: &Path, dst: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+#[cfg(test)]
+static TEST_COMMIT_FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_POST_STAGE_MUTATION: Mutex<Option<(PathBuf, PathBuf, String)>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_BACKUP_CLEANUP_FAILURE: AtomicBool = AtomicBool::new(false);
+
+fn maybe_inject_commit_failure(step: &'static str) -> Result<(), AppError> {
+    #[cfg(test)]
+    {
+        let mut failure = TEST_COMMIT_FAILURE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *failure == Some(step) {
+            *failure = None;
+            return Err(AppError::internal(format!(
+                "Injected merge commit failure at {step}"
+            )));
+        }
+    }
+    let _ = step;
+    Ok(())
+}
+
+fn run_after_stage_test_hook() -> Result<(), AppError> {
+    #[cfg(test)]
+    if let Some((directory, relative_path, contents)) = TEST_POST_STAGE_MUTATION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    {
+        fs::write(directory.join(relative_path), contents).map_err(AppError::io)?;
+    }
+    Ok(())
+}
+
+fn cleanup_committed_skill_backup(path: &Path) -> Result<(), AppError> {
+    #[cfg(test)]
+    if TEST_BACKUP_CLEANUP_FAILURE.swap(false, Ordering::SeqCst) {
+        return Err(AppError::io("Injected committed backup cleanup failure"));
+    }
+    cleanup_skill_directory_backup(path)
+}
+
 pub fn apply_skill_update_merge(
     store: &SkillStore,
     skill_id: &str,
@@ -1636,254 +2546,354 @@ pub fn apply_skill_update_merge(
         .map_err(AppError::db)?
         .ok_or_else(|| AppError::not_found("Skill not found"))?;
     let central_dir = library_dir(&skill.central_path)?;
-
-    let session_snapshot = {
-        let sessions = merge_sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let s = sessions
-            .get(plan_token)
-            .ok_or_else(|| AppError::not_found(format!("{MERGE_PLAN_STALE}: Merge session not found or expired")))?;
-        if s.skill_id != skill_id {
-            return Err(AppError::invalid_input("Merge session does not match target skill"));
-        }
-        let _ = s.created_at_ms;
-        (
-            s.local_hash.clone(),
-            s.upstream_revision.clone(),
-            s.source_clone_url.clone(),
-            s.source_subpath.clone(),
-            s.source_branch.clone(),
-            s.upstream_temp_dir.clone(),
-            s.files.clone(),
-            s.all_plan_paths.clone(),
-        )
-    };
-
-    let (
-        expected_local_hash,
-        upstream_revision,
-        source_clone_url,
-        source_subpath,
-        source_branch,
-        upstream_temp_dir,
-        session_files,
-        all_plan_paths,
-    ) = session_snapshot;
-
-    let current_local_hash = content_hash::hash_directory(&central_dir).map_err(AppError::io)?;
-    if current_local_hash != expected_local_hash {
-        let _ = cancel_skill_update_merge(plan_token);
-        return Err(AppError::invalid_input(format!(
-            "{MERGE_PLAN_STALE}: Local skill files changed since merge review was prepared"
-        )));
-    }
-
-    if !upstream_temp_dir.is_dir() {
-        let _ = cancel_skill_update_merge(plan_token);
-        return Err(AppError::not_found(format!(
-            "{MERGE_PLAN_STALE}: Upstream temporary directory missing"
-        )));
-    }
-
-    let mut res_map: HashMap<String, FileResolutionInput> = HashMap::new();
-    for item in resolutions {
-        res_map.insert(item.relative_path.clone(), item);
-    }
-
-    // Validate all plan files have valid resolutions and no unresolved conflicts or conflict markers.
-    for rel in &all_plan_paths {
-        let Some(meta) = session_files.get(rel) else {
-            continue;
-        };
-        let Some(res) = res_map.get(rel) else {
+    let (mut session_guard, session) = ApplyingSessionGuard::begin(plan_token, skill_id)?;
+    let result = (|| -> Result<ApplyMergeResultDto, AppError> {
+        if skill.source_type != session.source_type
+            || skill.source_ref != session.source_ref
+            || skill.source_ref_resolved != session.source_ref_resolved
+            || skill.source_subpath != session.source_identity_subpath
+            || skill.source_branch != session.source_identity_branch
+            || skill.source_revision != session.source_revision
+        {
+            session_guard.discard()?;
             return Err(AppError::invalid_input(format!(
-                "{MERGE_CONFLICTS_UNRESOLVED}: Missing resolution for '{rel}'"
+                "{MERGE_PLAN_STALE}: Skill source changed since merge review was prepared"
             )));
-        };
-
-        validate_create_relative_path(rel)?;
-
-        match res.action.as_str() {
-            "keep_local" => {
-                if !meta.local_exists {
-                    return Err(AppError::invalid_input(format!(
-                        "Cannot keep missing local file '{rel}'"
-                    )));
-                }
-            }
-            "use_upstream" => {
-                if !meta.upstream_exists {
-                    return Err(AppError::invalid_input(format!(
-                        "Cannot use missing upstream file '{rel}'"
-                    )));
-                }
-            }
-            "delete" => {
-                if is_root_skill_marker(rel) {
-                    return Err(AppError::invalid_input(
-                        "Cannot delete root SKILL.md during merge",
-                    ));
-                }
-            }
-            "custom_text" => {
-                if meta.is_binary {
-                    return Err(AppError::invalid_input(format!(
-                        "Cannot write custom_text to binary file '{rel}'"
-                    )));
-                }
-                let Some(text) = res.custom_text.as_deref() else {
-                    return Err(AppError::invalid_input(format!(
-                        "Missing custom_text for '{rel}'"
-                    )));
-                };
-                if matches!(
-                    meta.kind,
-                    MergeFileKind::TextConflict | MergeFileKind::ModifyDeleteConflict
-                ) && contains_conflict_markers(text)
-                {
-                    return Err(AppError::invalid_input(format!(
-                        "{MERGE_CONFLICTS_UNRESOLVED}: Unresolved conflict markers remain in '{rel}'"
-                    )));
-                }
-            }
-            other => {
+        }
+        let current_source = match git_source_from_skill(&skill) {
+            Ok(source) => source,
+            Err(_) => {
+                session_guard.discard()?;
                 return Err(AppError::invalid_input(format!(
-                    "Unsupported merge resolution action '{other}' for '{rel}'"
+                    "{MERGE_PLAN_STALE}: Skill source changed since merge review was prepared"
                 )));
             }
+        };
+        if current_source.clone_url != session.source_clone_url {
+            session_guard.discard()?;
+            return Err(AppError::invalid_input(format!(
+                "{MERGE_PLAN_STALE}: Skill source changed since merge review was prepared"
+            )));
         }
-    }
 
-    let staged_path = staged_path_for(&skill.central_path)?;
-    let mut staged_guard = TempDirGuard::new(staged_path.clone());
-    fs::create_dir_all(&staged_path).map_err(AppError::io)?;
-
-    // Build complete merged tree in staged_path:
-    // 1. Copy all files not in the diff plan (unchanged files, preserving local CRLF/LF).
-    let local_entries = index_entries(&central_dir);
-    let upstream_entries = index_entries(&upstream_temp_dir);
-    let plan_set: HashSet<&str> = all_plan_paths.iter().map(String::as_str).collect();
-
-    for (rel, entry) in &local_entries {
-        if plan_set.contains(rel.as_str()) {
-            continue;
+        let current_local_hash =
+            content_hash::hash_directory(&central_dir).map_err(AppError::io)?;
+        let current_tree_fingerprint = local_tree_fingerprint(&central_dir)?;
+        if current_local_hash != session.local_hash
+            || current_tree_fingerprint != session.local_tree_fingerprint
+        {
+            session_guard.discard()?;
+            return Err(AppError::invalid_input(format!(
+                "{MERGE_PLAN_STALE}: Local skill tree changed since merge review was prepared"
+            )));
         }
-        let dst = staged_path.join(Path::new(&rel.replace('/', &std::path::MAIN_SEPARATOR.to_string())));
-        if !path_guard::is_path_safe(&staged_path, &dst) {
-            return Err(AppError::invalid_input(format!("Unsafe staged path '{rel}'")));
+        if !session.upstream_temp_dir.is_dir() || !session.upstream_skill_dir.is_dir() {
+            session_guard.discard()?;
+            return Err(AppError::not_found(format!(
+                "{MERGE_PLAN_STALE}: Upstream temporary directory missing"
+            )));
         }
-        copy_file_preserving_mode(&entry.path, &dst)?;
-    }
+        validate_no_file_directory_conflicts(&session.all_plan_paths)?;
 
-    let mut applied_files = 0usize;
-    for rel in &all_plan_paths {
-        let res = &res_map[rel];
-        let meta = &session_files[rel];
-        let dst = resolve_safe_stage_target(&staged_path, rel)?;
+        let mut res_map: HashMap<String, FileResolutionInput> = HashMap::new();
+        for item in resolutions {
+            res_map.insert(item.relative_path.clone(), item);
+        }
 
-        match res.action.as_str() {
-            "delete" => {
-                applied_files += 1;
-            }
-            "keep_local" => {
-                let src = local_entries
-                    .get(rel)
-                    .map(|e| e.path.clone())
-                    .ok_or_else(|| AppError::not_found(format!("Missing local file '{rel}'")))?;
-                copy_file_preserving_mode(&src, &dst)?;
-                applied_files += 1;
-            }
-            "use_upstream" => {
-                let src = upstream_entries
-                    .get(rel)
-                    .map(|e| e.path.clone())
-                    .ok_or_else(|| AppError::not_found(format!("Missing upstream file '{rel}'")))?;
-                copy_file_preserving_mode(&src, &dst)?;
-                applied_files += 1;
-            }
-            "custom_text" => {
-                let raw_lf = res.custom_text.as_deref().unwrap_or_default();
-                let mut normalized = normalize_to_lf(raw_lf);
-                if meta.has_trailing_newline && !normalized.is_empty() && !normalized.ends_with('\n') {
-                    normalized.push('\n');
+        for rel in &session.all_plan_paths {
+            let Some(meta) = session.files.get(rel) else {
+                continue;
+            };
+            let Some(res) = res_map.get(rel) else {
+                return Err(AppError::invalid_input(format!(
+                    "{MERGE_CONFLICTS_UNRESOLVED}: Missing resolution for '{rel}'"
+                )));
+            };
+
+            validate_create_relative_path(rel)?;
+            match res.action.as_str() {
+                "keep_local" => {
+                    if !meta.local_exists {
+                        return Err(AppError::invalid_input(format!(
+                            "Cannot keep missing local file '{rel}'"
+                        )));
+                    }
                 }
-                let ending = meta
-                    .local_line_ending
-                    .or(meta.upstream_line_ending)
-                    .unwrap_or(LineEnding::Lf);
-                let out_str = apply_line_ending(&normalized, ending);
-
-                #[cfg(unix)]
-                let preserve_perms = {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = if meta.local_exec || meta.upstream_exec {
-                        0o755
-                    } else {
-                        0o644
+                "use_upstream" => {
+                    if !meta.upstream_exists {
+                        return Err(AppError::invalid_input(format!(
+                            "Cannot use missing upstream file '{rel}'"
+                        )));
+                    }
+                }
+                "delete" => {
+                    if is_root_skill_marker(rel) {
+                        return Err(AppError::invalid_input(
+                            "Cannot delete root SKILL.md during merge",
+                        ));
+                    }
+                }
+                "custom_text" => {
+                    if meta.is_binary {
+                        return Err(AppError::invalid_input(format!(
+                            "Cannot write custom_text to binary file '{rel}'"
+                        )));
+                    }
+                    let Some(text) = res.custom_text.as_deref() else {
+                        return Err(AppError::invalid_input(format!(
+                            "Missing custom_text for '{rel}'"
+                        )));
                     };
-                    Some(fs::Permissions::from_mode(mode))
-                };
-
-                atomic_write_file(
-                    &dst,
-                    out_str.as_bytes(),
-                    #[cfg(unix)]
-                    preserve_perms,
-                )?;
-                applied_files += 1;
+                    if matches!(
+                        meta.kind,
+                        MergeFileKind::TextConflict | MergeFileKind::ModifyDeleteConflict
+                    ) && contains_conflict_markers(text)
+                    {
+                        return Err(AppError::invalid_input(format!(
+                            "{MERGE_CONFLICTS_UNRESOLVED}: Unresolved conflict markers remain in '{rel}'"
+                        )));
+                    }
+                }
+                other => {
+                    return Err(AppError::invalid_input(format!(
+                        "Unsupported merge resolution action '{other}' for '{rel}'"
+                    )));
+                }
             }
-            _ => unreachable!(),
         }
+
+        let staged_path = staged_path_for(&skill.central_path)?;
+        let mut staged_guard = TempDirGuard::new(staged_path.clone());
+        fs::create_dir_all(&staged_path).map_err(AppError::io)?;
+        let local_entries = index_entries(&central_dir);
+        let local_tree_entries = collect_local_tree_entries(&central_dir)?;
+        copy_local_tree_entries(
+            &central_dir,
+            &local_tree_entries,
+            &local_entries,
+            &session.all_plan_paths,
+            &staged_path,
+        )?;
+        let upstream_entries = index_entries(&session.upstream_skill_dir);
+
+        let mut applied_files = 0usize;
+        for rel in &session.all_plan_paths {
+            let res = &res_map[rel];
+            let meta = &session.files[rel];
+            let dst = resolve_safe_stage_target(&staged_path, rel)?;
+            match res.action.as_str() {
+                "delete" => applied_files += 1,
+                "keep_local" => {
+                    let src = local_entries
+                        .get(rel)
+                        .map(|entry| entry.path.clone())
+                        .ok_or_else(|| {
+                            AppError::not_found(format!("Missing local file '{rel}'"))
+                        })?;
+                    copy_file_preserving_mode(&src, &dst)?;
+                    applied_files += 1;
+                }
+                "use_upstream" => {
+                    let src = upstream_entries
+                        .get(rel)
+                        .map(|entry| entry.path.clone())
+                        .ok_or_else(|| {
+                            AppError::not_found(format!("Missing upstream file '{rel}'"))
+                        })?;
+                    copy_file_preserving_mode(&src, &dst)?;
+                    applied_files += 1;
+                }
+                "custom_text" => {
+                    let raw_lf = res.custom_text.as_deref().unwrap_or_default();
+                    let mut normalized = normalize_to_lf(raw_lf);
+                    if meta.has_trailing_newline
+                        && !normalized.is_empty()
+                        && !normalized.ends_with('\n')
+                    {
+                        normalized.push('\n');
+                    }
+                    let ending = meta
+                        .local_line_ending
+                        .or(meta.upstream_line_ending)
+                        .unwrap_or(LineEnding::Lf);
+                    let out_str = apply_line_ending(&normalized, ending);
+
+                    #[cfg(unix)]
+                    let preserve_perms = {
+                        use std::os::unix::fs::PermissionsExt;
+                        let mode = if meta.local_exec || meta.upstream_exec {
+                            0o755
+                        } else {
+                            0o644
+                        };
+                        Some(fs::Permissions::from_mode(mode))
+                    };
+
+                    atomic_write_file(
+                        &dst,
+                        out_str.as_bytes(),
+                        #[cfg(unix)]
+                        preserve_perms,
+                    )?;
+                    applied_files += 1;
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        if !staged_path.join("SKILL.md").is_file() && !staged_path.join("skill.md").is_file() {
+            return Err(AppError::invalid_input(
+                "Merged skill directory is missing SKILL.md",
+            ));
+        }
+        let new_hash = content_hash::hash_directory(&staged_path).map_err(AppError::io)?;
+        let next_description = skill_metadata::parse_skill_md(&staged_path).description;
+        run_after_stage_test_hook()?;
+        let pre_swap_hash = content_hash::hash_directory(&central_dir).map_err(AppError::io)?;
+        let pre_swap_fingerprint = local_tree_fingerprint(&central_dir)?;
+        if pre_swap_hash != session.local_hash
+            || pre_swap_fingerprint != session.local_tree_fingerprint
+        {
+            session_guard.discard()?;
+            return Err(AppError::invalid_input(format!(
+                "{MERGE_PLAN_STALE}: Local skill tree changed while the merge was being staged"
+            )));
+        }
+
+        file_watcher::mute_self_writes(&central_dir);
+        let central_backup = swap_skill_directory_retaining_backup(&staged_path, &central_dir)?;
+        staged_guard.release();
+
+        let mut baseline_dir_backup: Option<RetainedPath> = None;
+        let mut baseline_hash_backup: Option<RetainedPath> = None;
+        let mut metadata_backup: Option<RetainedPath> = None;
+        let commit_result = (|| -> Result<ManagedSkillDto, AppError> {
+            baseline_dir_backup = Some(RetainedPath::retain(baseline::baseline_dir(&skill.id))?);
+            baseline_hash_backup = Some(RetainedPath::retain(baseline::baseline_hash_path(
+                &skill.id,
+            ))?);
+            baseline::invalidate_local_cache(&central_dir);
+            baseline::write_baseline_from_dir(&skill.id, &session.upstream_skill_dir)
+                .map_err(AppError::io)?;
+
+            store
+                .update_skill_after_merge(
+                    &skill.id,
+                    Some(&session.source_clone_url),
+                    session.source_subpath.as_deref(),
+                    session.source_branch.as_deref(),
+                    &session.upstream_revision,
+                    &skill.name,
+                    next_description.as_deref(),
+                    &new_hash,
+                )
+                .map_err(AppError::db)?;
+            maybe_inject_commit_failure("copy_resync")?;
+            resync_copy_targets(store, &skill.id)?;
+
+            metadata_backup = Some(RetainedPath::retain(sync_metadata::metadata_dir())?);
+            maybe_inject_commit_failure("metadata_write")?;
+            sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::db)?;
+            maybe_inject_commit_failure("managed_skill_read")?;
+            managed_skill_by_id(store, &skill.id)
+        })();
+
+        let updated_skill = match commit_result {
+            Ok(updated_skill) => updated_skill,
+            Err(commit_error) => {
+                let mut rollback_errors = Vec::new();
+                if let Err(error) = restore_skill_directory_backup(&central_backup, &central_dir) {
+                    rollback_errors.push(format!("skill directory: {}", error.message));
+                }
+                if let Some(backup) = baseline_dir_backup.as_mut() {
+                    if let Err(error) = backup.restore() {
+                        rollback_errors.push(format!("baseline directory: {}", error.message));
+                    }
+                }
+                if let Some(backup) = baseline_hash_backup.as_mut() {
+                    if let Err(error) = backup.restore() {
+                        rollback_errors.push(format!("baseline hash: {}", error.message));
+                    }
+                }
+                if let Err(error) = store.restore_skill_merge_state(&skill) {
+                    rollback_errors.push(format!("SQLite skill record: {error}"));
+                }
+                let restored_hash = content_hash::hash_directory(&central_dir)
+                    .map(|hash| hash == session.local_hash)
+                    .unwrap_or(false);
+                if restored_hash {
+                    if let Err(error) = resync_copy_targets(store, &skill.id) {
+                        rollback_errors.push(format!("copy targets: {}", error.message));
+                    }
+                } else {
+                    rollback_errors.push(
+                        "copy targets were not resynchronized because the old skill tree could not be verified"
+                            .to_string(),
+                    );
+                }
+                if let Some(backup) = metadata_backup.as_mut() {
+                    if let Err(error) = backup.restore() {
+                        rollback_errors
+                            .push(format!(".skills-manager metadata: {}", error.message));
+                    }
+                }
+                baseline::invalidate_local_cache(&central_dir);
+                file_watcher::mute_self_writes(&central_dir);
+                let message = if rollback_errors.is_empty() {
+                    commit_error.message
+                } else {
+                    format!(
+                        "{}; rollback failures: {}",
+                        commit_error.message,
+                        rollback_errors.join("; ")
+                    )
+                };
+                return Err(AppError::internal(message));
+            }
+        };
+
+        if let Err(error) = cleanup_committed_skill_backup(&central_backup) {
+            log::warn!(
+                "Merge committed, but old skill backup {} could not be removed: {}",
+                central_backup.display(),
+                error.message
+            );
+        }
+        for (label, backup) in [
+            ("baseline directory", baseline_dir_backup.as_mut()),
+            ("baseline hash", baseline_hash_backup.as_mut()),
+            (".skills-manager metadata", metadata_backup.as_mut()),
+        ] {
+            if let Some(backup) = backup {
+                if let Err(error) = backup.commit_cleanup() {
+                    log::warn!(
+                        "Merge committed, but old {label} at {} could not be removed: {}",
+                        backup.target.display(),
+                        error.message
+                    );
+                }
+            }
+        }
+        file_watcher::mute_self_writes(&central_dir);
+        Ok(ApplyMergeResultDto {
+            skill: updated_skill,
+            applied_files,
+        })
+    })();
+
+    match result {
+        Ok(applied) => {
+            session_guard.finish_success();
+            Ok(applied)
+        }
+        Err(error) => match session_guard.finish_failure() {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(AppError::internal(format!(
+                "{}; failed to clean the canceled merge session: {}",
+                error.message, cleanup_error.message
+            ))),
+        },
     }
-
-    // Sanity check: merged skill directory must still carry SKILL.md / skill.md.
-    if !staged_path.join("SKILL.md").is_file() && !staged_path.join("skill.md").is_file() {
-        return Err(AppError::invalid_input(
-            "Merged skill directory is missing SKILL.md",
-        ));
-    }
-
-    file_watcher::mute_self_writes(&central_dir);
-    swap_skill_directory(&staged_path, &central_dir)?;
-    staged_guard.release();
-
-    baseline::invalidate_local_cache(&central_dir);
-    baseline::write_baseline_from_dir(&skill.id, &upstream_temp_dir).map_err(AppError::io)?;
-
-    let new_hash = content_hash::hash_directory(&central_dir).map_err(AppError::io)?;
-    let next_description = skill_metadata::parse_skill_md(&central_dir).description;
-
-    store
-        .update_skill_source_metadata(
-            &skill.id,
-            Some(&source_clone_url),
-            source_subpath.as_deref(),
-            source_branch.as_deref(),
-            Some(&upstream_revision),
-        )
-        .map_err(AppError::db)?;
-    store
-        .update_skill_after_install(
-            &skill.id,
-            &skill.name,
-            next_description.as_deref(),
-            Some(&upstream_revision),
-            Some(&upstream_revision),
-            Some(&new_hash),
-            "up_to_date",
-        )
-        .map_err(AppError::db)?;
-
-    resync_copy_targets(store, &skill.id)?;
-    sync_metadata::write_all_from_db_unlocked(store).map_err(AppError::db)?;
-    file_watcher::mute_self_writes(&central_dir);
-
-    let _ = cancel_skill_update_merge(plan_token);
-
-    let updated_skill = managed_skill_by_id(store, &skill.id)?;
-    Ok(ApplyMergeResultDto {
-        skill: updated_skill,
-        applied_files,
-    })
 }
 
 fn resolve_safe_stage_target(staged_root: &Path, relative_path: &str) -> Result<PathBuf, AppError> {
@@ -1963,6 +2973,448 @@ mod tests {
         rec
     }
 
+    fn prepare_simple_merge(
+        env: &MergeTestEnv,
+        id: &str,
+        add_local_entries: impl FnOnce(&Path),
+    ) -> (
+        SkillRecord,
+        PathBuf,
+        PathBuf,
+        MergePlanDto,
+        Vec<FileResolutionInput>,
+    ) {
+        let central_dir = env.skills_dir.join(id);
+        fs::create_dir_all(&central_dir).unwrap();
+        let base_dir = env._tmp.path().join(format!("{id}-base"));
+        fs::create_dir_all(&base_dir).unwrap();
+        let original =
+            format!("---\nname: {id}\n---\nline one\nline two\nline three\nline four\nline five\n");
+        fs::write(base_dir.join("SKILL.md"), &original).unwrap();
+        baseline::write_baseline_from_dir(id, &base_dir).unwrap();
+        let local = original.replacen("line one", "local one", 1);
+        fs::write(central_dir.join("SKILL.md"), local).unwrap();
+        add_local_entries(&central_dir);
+
+        let upstream_dir = env._tmp.path().join(format!("{MERGE_TEMP_PREFIX}{id}"));
+        fs::create_dir_all(&upstream_dir).unwrap();
+        let upstream = original.replacen("line five", "upstream five", 1);
+        fs::write(upstream_dir.join("SKILL.md"), upstream).unwrap();
+
+        let skill = insert_git_skill(&env.store, id, &central_dir);
+        let source = git_source_from_skill(&skill).unwrap();
+        let plan = prepare_merge_plan_with_upstream_dir(
+            &env.store,
+            &skill,
+            &source,
+            "rev-merge-next",
+            upstream_dir.clone(),
+        )
+        .unwrap();
+        let resolutions = plan
+            .files
+            .iter()
+            .map(|file| FileResolutionInput {
+                relative_path: file.relative_path.clone(),
+                action: file.default_resolution.clone().unwrap(),
+                custom_text: file.merged_text.clone(),
+            })
+            .collect();
+        (skill, central_dir, upstream_dir, plan, resolutions)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merge_temp_root_is_private_on_unix() {
+        let path = create_merge_temp_root().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn cancel_prepare_request_sets_network_cancel_signal() {
+        let request_id = format!("merge-request-{}", uuid::Uuid::new_v4());
+        let cancel = register_prepare_cancellation(&request_id).unwrap();
+        assert!(!cancel.load(Ordering::SeqCst));
+        cancel_skill_update_merge_request(None, Some(&request_id)).unwrap();
+        assert!(cancel.load(Ordering::SeqCst));
+        finish_prepare_cancellation(&request_id);
+        assert!(!prepare_cancellations()
+            .lock()
+            .unwrap()
+            .contains_key(&request_id));
+    }
+
+    #[test]
+    fn canceled_plan_preparation_cleans_its_temporary_root() {
+        let env = MergeTestEnv::new();
+        let (skill, central_dir, _upstream_dir, plan, _) =
+            prepare_simple_merge(&env, "cancel-plan-cleanup", |_| {});
+        cancel_skill_update_merge(&plan.plan_token).unwrap();
+
+        let temp_root = env._tmp.path().join("merge-cancel-cleanup-root");
+        let upstream_skill_dir = temp_root.join("upstream");
+        fs::create_dir_all(&upstream_skill_dir).unwrap();
+        fs::write(
+            upstream_skill_dir.join("SKILL.md"),
+            "---\nname: cancel-plan-cleanup\n---\nupstream\n",
+        )
+        .unwrap();
+        let source = git_source_from_skill(&skill).unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let error = prepare_merge_plan_with_upstream_dir_and_root(
+            &env.store,
+            &skill,
+            &source,
+            "rev-cancelled",
+            upstream_skill_dir,
+            temp_root.clone(),
+            Some(&cancel),
+        )
+        .unwrap_err();
+
+        assert!(error.message.contains("cancelled"));
+        assert!(!temp_root.exists());
+        assert!(central_dir.is_dir());
+    }
+
+    #[test]
+    fn cancel_during_apply_defers_temp_cleanup_until_apply_guard_finishes() {
+        let env = MergeTestEnv::new();
+        let (skill, _central, upstream_dir, plan, _resolutions) =
+            prepare_simple_merge(&env, "cancel-applying", |_| {});
+        let (guard, _) = ApplyingSessionGuard::begin(&plan.plan_token, &skill.id).unwrap();
+
+        cancel_skill_update_merge_request(Some(&plan.plan_token), None).unwrap();
+        assert!(upstream_dir.exists());
+        assert!(merge_sessions()
+            .lock()
+            .unwrap()
+            .get(&plan.plan_token)
+            .is_some_and(|session| session.applying && session.cancel_pending));
+
+        drop(guard);
+        assert!(!upstream_dir.exists());
+        assert!(!merge_sessions()
+            .lock()
+            .unwrap()
+            .contains_key(&plan.plan_token));
+    }
+
+    #[test]
+    fn apply_preserves_ignored_files_directories_and_local_links() {
+        let env = MergeTestEnv::new();
+        let outside = env._tmp.path().join("outside-link-target");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("private.txt"), "outside content").unwrap();
+        let (skill, central_dir, _upstream, plan, resolutions) =
+            prepare_simple_merge(&env, "ignored-tree", |central| {
+                fs::write(central.join(".gitignore"), "*.local\n").unwrap();
+                fs::write(central.join(".DS_Store"), "mac metadata").unwrap();
+                fs::write(central.join("Thumbs.db"), "windows metadata").unwrap();
+                fs::write(central.join("cache.pyc"), "compiled bytes").unwrap();
+                fs::create_dir_all(central.join("__pycache__")).unwrap();
+                fs::write(central.join("__pycache__/generated.pyc"), "cache").unwrap();
+                fs::create_dir_all(central.join("empty-local-dir")).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&outside, central.join("outside-link")).unwrap();
+                #[cfg(windows)]
+                junction::create(&outside, &central.join("outside-junction")).unwrap();
+            });
+
+        apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(central_dir.join(".gitignore")).unwrap(),
+            "*.local\n"
+        );
+        assert_eq!(
+            fs::read_to_string(central_dir.join(".DS_Store")).unwrap(),
+            "mac metadata"
+        );
+        assert_eq!(
+            fs::read_to_string(central_dir.join("Thumbs.db")).unwrap(),
+            "windows metadata"
+        );
+        assert_eq!(
+            fs::read_to_string(central_dir.join("cache.pyc")).unwrap(),
+            "compiled bytes"
+        );
+        assert_eq!(
+            fs::read_to_string(central_dir.join("__pycache__/generated.pyc")).unwrap(),
+            "cache"
+        );
+        assert!(central_dir.join("empty-local-dir").is_dir());
+        assert_eq!(
+            fs::read_to_string(outside.join("private.txt")).unwrap(),
+            "outside content"
+        );
+        #[cfg(unix)]
+        {
+            assert!(fs::symlink_metadata(central_dir.join("outside-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert_eq!(
+                fs::read_link(central_dir.join("outside-link")).unwrap(),
+                outside
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert!(fs::symlink_metadata(central_dir.join("outside-junction"))
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert!(central_dir.join("outside-junction/private.txt").is_file());
+        }
+    }
+
+    #[test]
+    fn rejects_file_directory_prefix_conflicts_during_plan_creation() {
+        let env = MergeTestEnv::new();
+        let central_dir = env.skills_dir.join("path-conflict");
+        fs::create_dir_all(&central_dir).unwrap();
+        let base_dir = env._tmp.path().join("path-conflict-base");
+        fs::create_dir_all(&base_dir).unwrap();
+        fs::write(
+            base_dir.join("SKILL.md"),
+            "---\nname: path-conflict\n---\nbase\n",
+        )
+        .unwrap();
+        fs::write(base_dir.join("guide.md"), "base file\n").unwrap();
+        baseline::write_baseline_from_dir("path-conflict", &base_dir).unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: path-conflict\n---\nlocal\n",
+        )
+        .unwrap();
+        fs::write(central_dir.join("guide.md"), "local file\n").unwrap();
+        let upstream_dir = env
+            ._tmp
+            .path()
+            .join(format!("{MERGE_TEMP_PREFIX}path-conflict"));
+        fs::create_dir_all(upstream_dir.join("guide.md")).unwrap();
+        fs::write(
+            upstream_dir.join("SKILL.md"),
+            "---\nname: path-conflict\n---\nupstream\n",
+        )
+        .unwrap();
+        fs::write(
+            upstream_dir.join("guide.md/child.md"),
+            "nested upstream file\n",
+        )
+        .unwrap();
+        let skill = insert_git_skill(&env.store, "path-conflict", &central_dir);
+        let source = git_source_from_skill(&skill).unwrap();
+
+        let error = prepare_merge_plan_with_upstream_dir(
+            &env.store,
+            &skill,
+            &source,
+            "rev-path-conflict",
+            upstream_dir.clone(),
+        )
+        .unwrap_err();
+
+        assert!(error.message.contains(MERGE_PATH_CONFLICT));
+        assert!(error.message.contains("guide.md"));
+        assert!(error.message.contains("guide.md/child.md"));
+        assert!(!upstream_dir.exists());
+        assert_eq!(
+            fs::read_to_string(central_dir.join("guide.md")).unwrap(),
+            "local file\n"
+        );
+    }
+
+    #[test]
+    fn rejects_plan_after_skill_source_is_relinked() {
+        let env = MergeTestEnv::new();
+        let (skill, central_dir, upstream_dir, plan, resolutions) =
+            prepare_simple_merge(&env, "source-relinked", |_| {});
+        env.store
+            .update_skill_source_ref(&skill.id, "https://github.com/other/repo.git")
+            .unwrap();
+
+        let error = apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions)
+            .unwrap_err();
+
+        assert!(error.message.contains(MERGE_PLAN_STALE));
+        assert!(error.message.contains("source changed"));
+        assert!(!upstream_dir.exists());
+        assert!(fs::read_to_string(central_dir.join("SKILL.md"))
+            .unwrap()
+            .contains("local one"));
+    }
+
+    #[test]
+    fn rejects_local_edit_after_staging_before_directory_swap() {
+        let env = MergeTestEnv::new();
+        let (skill, central_dir, upstream_dir, plan, resolutions) =
+            prepare_simple_merge(&env, "post-stage-edit", |_| {});
+        *TEST_POST_STAGE_MUTATION
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((
+            central_dir.clone(),
+            PathBuf::from(".gitignore"),
+            "external edit after staging\n".to_string(),
+        ));
+
+        let error = apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions)
+            .unwrap_err();
+
+        assert!(error.message.contains(MERGE_PLAN_STALE));
+        assert!(error.message.contains("while the merge was being staged"));
+        assert_eq!(
+            fs::read_to_string(central_dir.join(".gitignore")).unwrap(),
+            "external edit after staging\n"
+        );
+        assert!(fs::read_to_string(central_dir.join("SKILL.md"))
+            .unwrap()
+            .contains("local one"));
+        assert!(!upstream_dir.exists());
+    }
+
+    #[test]
+    fn metadata_commit_failure_rolls_back_skill_baseline_database_and_copy_target() {
+        use crate::core::skill_store::SkillTargetRecord;
+
+        let env = MergeTestEnv::new();
+        let (skill, central_dir, _upstream_dir, plan, resolutions) =
+            prepare_simple_merge(&env, "rollback-merge", |_| {});
+        let copy_target = env._tmp.path().join("agent-copy").join(&skill.id);
+        fs::create_dir_all(&copy_target).unwrap();
+        fs::copy(central_dir.join("SKILL.md"), copy_target.join("SKILL.md")).unwrap();
+        env.store
+            .insert_target(&SkillTargetRecord {
+                id: "rollback-copy-target".to_string(),
+                skill_id: skill.id.clone(),
+                tool: "cursor".to_string(),
+                target_path: copy_target.to_string_lossy().to_string(),
+                mode: "copy".to_string(),
+                status: "ok".to_string(),
+                synced_at: None,
+                last_error: None,
+                source_hash: skill.content_hash.clone(),
+            })
+            .unwrap();
+        sync_metadata::write_all_from_db_unlocked(&env.store).unwrap();
+        let metadata_path = sync_metadata::metadata_dir()
+            .join("skills")
+            .join(format!("{}.json", skill.id));
+        let old_metadata = fs::read(&metadata_path).unwrap();
+        let old_baseline = fs::read(baseline::baseline_dir(&skill.id).join("SKILL.md")).unwrap();
+        let old_baseline_hash = fs::read(baseline::baseline_hash_path(&skill.id)).unwrap();
+
+        *TEST_COMMIT_FAILURE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some("metadata_write");
+        let error = apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions)
+            .unwrap_err();
+
+        assert!(error.message.contains("Injected merge commit failure"));
+        assert_eq!(
+            fs::read_to_string(central_dir.join("SKILL.md")).unwrap(),
+            fs::read_to_string(copy_target.join("SKILL.md")).unwrap()
+        );
+        assert_eq!(
+            fs::read(baseline::baseline_dir(&skill.id).join("SKILL.md")).unwrap(),
+            old_baseline
+        );
+        assert_eq!(
+            fs::read(baseline::baseline_hash_path(&skill.id)).unwrap(),
+            old_baseline_hash
+        );
+        assert_eq!(fs::read(&metadata_path).unwrap(), old_metadata);
+        let restored = env.store.get_skill_by_id(&skill.id).unwrap().unwrap();
+        assert_eq!(restored.source_revision, skill.source_revision);
+        assert_eq!(restored.remote_revision, skill.remote_revision);
+        assert_eq!(restored.content_hash, skill.content_hash);
+        assert_eq!(restored.update_status, skill.update_status);
+    }
+
+    #[test]
+    fn old_skill_backup_cleanup_failure_does_not_fail_committed_merge() {
+        let env = MergeTestEnv::new();
+        let (skill, central_dir, _upstream_dir, plan, resolutions) =
+            prepare_simple_merge(&env, "cleanup-warning", |_| {});
+        let old_local = fs::read(central_dir.join("SKILL.md")).unwrap();
+        TEST_BACKUP_CLEANUP_FAILURE.store(true, Ordering::SeqCst);
+
+        let applied =
+            apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions).unwrap();
+
+        assert_eq!(
+            applied.skill.source_revision.as_deref(),
+            Some("rev-merge-next")
+        );
+        assert!(fs::read_to_string(central_dir.join("SKILL.md"))
+            .unwrap()
+            .contains("upstream five"));
+        let backup = fs::read_dir(&env.skills_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".cleanup-warning.backup-"))
+            })
+            .expect("old tree remains when backup cleanup fails");
+        assert_eq!(fs::read(backup.join("SKILL.md")).unwrap(), old_local);
+    }
+
+    fn long_running_command() -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("ping");
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            command.args(["-n", "8", "127.0.0.1"]);
+            command
+        }
+        #[cfg(unix)]
+        {
+            let mut command = Command::new("sleep");
+            command.arg("8");
+            command
+        }
+    }
+
+    #[test]
+    fn merge_file_subprocess_times_out_and_reaps_child() {
+        let started = std::time::Instant::now();
+        let error = run_merge_subprocess(long_running_command(), None, Duration::from_millis(100))
+            .unwrap_err();
+
+        assert!(error.message.contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn merge_file_subprocess_kills_and_reaps_canceled_child() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let signal = cancel.clone();
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            signal.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let error = run_merge_subprocess(
+            long_running_command(),
+            Some(&cancel),
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        trigger.join().unwrap();
+
+        assert!(error.message.contains("cancelled"));
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
     #[test]
     fn eight_file_kind_matrix_and_zero_conflict_merge() {
         let env = MergeTestEnv::new();
@@ -2039,10 +3491,16 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("upstream bottom edit"));
-        assert_eq!(by_path["upstream-only.txt"].kind, MergeFileKind::UpstreamOnly);
+        assert_eq!(
+            by_path["upstream-only.txt"].kind,
+            MergeFileKind::UpstreamOnly
+        );
         assert_eq!(by_path["local-only.txt"].kind, MergeFileKind::LocalOnly);
         assert_eq!(by_path["local-added.md"].kind, MergeFileKind::LocalAdded);
-        assert_eq!(by_path["upstream-del.txt"].kind, MergeFileKind::UpstreamDeleted);
+        assert_eq!(
+            by_path["upstream-del.txt"].kind,
+            MergeFileKind::UpstreamDeleted
+        );
         assert_eq!(by_path["conflict.txt"].kind, MergeFileKind::TextConflict);
         assert_eq!(
             by_path["mod-del.txt"].kind,
@@ -2051,8 +3509,8 @@ mod tests {
         assert_eq!(by_path["bin.dat"].kind, MergeFileKind::BinaryConflict);
 
         // Apply while conflict resolution is missing -> fails with MERGE_CONFLICTS_UNRESOLVED
-        let missing_err = apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, vec![])
-            .unwrap_err();
+        let missing_err =
+            apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, vec![]).unwrap_err();
         assert!(missing_err.message.contains(MERGE_CONFLICTS_UNRESOLVED));
 
         // Resolve all files explicitly
@@ -2089,10 +3547,16 @@ mod tests {
 
         let applied =
             apply_skill_update_merge(&env.store, &skill.id, &plan.plan_token, resolutions).unwrap();
-        assert_eq!(applied.skill.source_revision.as_deref(), Some("rev-upstream-2"));
+        assert_eq!(
+            applied.skill.source_revision.as_deref(),
+            Some("rev-upstream-2")
+        );
         assert_eq!(applied.skill.update_status, "up_to_date");
         assert!(applied.skill.customized); // Local still keeps local-added / local-only / resolved edits vs new upstream baseline!
-        assert!(!upstream_dir.exists(), "upstream temp dir should be removed after apply");
+        assert!(
+            !upstream_dir.exists(),
+            "upstream temp dir should be removed after apply"
+        );
 
         // Verify Baseline advanced to Upstream!
         let new_base_skill_md =
@@ -2105,8 +3569,14 @@ mod tests {
         assert!(local_skill_md.contains("local top edit"));
         assert!(local_skill_md.contains("upstream bottom edit"));
         assert!(!central_dir.join("upstream-del.txt").exists());
-        assert_eq!(fs::read_to_string(central_dir.join("conflict.txt")).unwrap(), "a\nboth lines\nc\n");
-        assert_eq!(fs::read(central_dir.join("bin.dat")).unwrap(), b"\x00\x07\x07");
+        assert_eq!(
+            fs::read_to_string(central_dir.join("conflict.txt")).unwrap(),
+            "a\nboth lines\nc\n"
+        );
+        assert_eq!(
+            fs::read(central_dir.join("bin.dat")).unwrap(),
+            b"\x00\x07\x07"
+        );
     }
 
     #[test]
@@ -2114,13 +3584,25 @@ mod tests {
         let env = MergeTestEnv::new();
         let central_dir = env.skills_dir.join("stale-skill");
         fs::create_dir_all(&central_dir).unwrap();
-        fs::write(central_dir.join("SKILL.md"), "---\nname: stale-skill\n---\nbase\n").unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: stale-skill\n---\nbase\n",
+        )
+        .unwrap();
         baseline::write_baseline_from_dir("stale-skill", &central_dir).unwrap();
-        fs::write(central_dir.join("SKILL.md"), "---\nname: stale-skill\n---\nlocal edit\n").unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: stale-skill\n---\nlocal edit\n",
+        )
+        .unwrap();
 
         let upstream_dir = env._tmp.path().join(format!("{MERGE_TEMP_PREFIX}unit2"));
         fs::create_dir_all(&upstream_dir).unwrap();
-        fs::write(upstream_dir.join("SKILL.md"), "---\nname: stale-skill\n---\nupstream edit\n").unwrap();
+        fs::write(
+            upstream_dir.join("SKILL.md"),
+            "---\nname: stale-skill\n---\nupstream edit\n",
+        )
+        .unwrap();
 
         let skill = insert_git_skill(&env.store, "stale-skill", &central_dir);
         let source = git_source_from_skill(&skill).unwrap();
@@ -2186,7 +3668,11 @@ mod tests {
         let base_src = env._tmp.path().join("eol-base");
         fs::create_dir_all(&base_src).unwrap();
 
-        fs::write(base_src.join("SKILL.md"), "---\nname: eol-skill\n---\nl1\nl2\nl3\nl4\nl5\n").unwrap();
+        fs::write(
+            base_src.join("SKILL.md"),
+            "---\nname: eol-skill\n---\nl1\nl2\nl3\nl4\nl5\n",
+        )
+        .unwrap();
         baseline::write_baseline_from_dir("eol-skill", &base_src).unwrap();
         // Local uses CRLF and edits line 1
         fs::write(
@@ -2234,7 +3720,10 @@ mod tests {
         .unwrap();
 
         let written = fs::read_to_string(central_dir.join("SKILL.md")).unwrap();
-        assert!(written.contains("\r\n"), "local CRLF line endings must be preserved");
+        assert!(
+            written.contains("\r\n"),
+            "local CRLF line endings must be preserved"
+        );
     }
 
     #[test]
@@ -2244,9 +3733,17 @@ mod tests {
         let env = MergeTestEnv::new();
         let central_dir = env.skills_dir.join("sync-skill");
         fs::create_dir_all(&central_dir).unwrap();
-        fs::write(central_dir.join("SKILL.md"), "---\nname: sync-skill\n---\nl1\nl2\nl3\nl4\nl5\n").unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: sync-skill\n---\nl1\nl2\nl3\nl4\nl5\n",
+        )
+        .unwrap();
         baseline::write_baseline_from_dir("sync-skill", &central_dir).unwrap();
-        fs::write(central_dir.join("SKILL.md"), "---\nname: sync-skill\n---\nlocal l1\nl2\nl3\nl4\nl5\n").unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: sync-skill\n---\nlocal l1\nl2\nl3\nl4\nl5\n",
+        )
+        .unwrap();
 
         let skill = insert_git_skill(&env.store, "sync-skill", &central_dir);
         let copy_target = env._tmp.path().join("agent-copy").join("sync-skill");
@@ -2269,7 +3766,11 @@ mod tests {
         // Cancel flow cleans upstream_temp_dir
         let canceled_upstream = env._tmp.path().join(format!("{MERGE_TEMP_PREFIX}cancel"));
         fs::create_dir_all(&canceled_upstream).unwrap();
-        fs::write(canceled_upstream.join("SKILL.md"), "---\nname: sync-skill\n---\nl1\nl2\nl3\nl4\nup\n").unwrap();
+        fs::write(
+            canceled_upstream.join("SKILL.md"),
+            "---\nname: sync-skill\n---\nl1\nl2\nl3\nl4\nup\n",
+        )
+        .unwrap();
         let source = git_source_from_skill(&skill).unwrap();
         let canceled_plan = prepare_merge_plan_with_upstream_dir(
             &env.store,
@@ -2322,18 +3823,17 @@ mod tests {
         let env = MergeTestEnv::new();
         let central_dir = env.skills_dir.join("local-only-skill");
         fs::create_dir_all(&central_dir).unwrap();
-        fs::write(central_dir.join("SKILL.md"), "---\nname: local-only-skill\n---\nhi\n").unwrap();
+        fs::write(
+            central_dir.join("SKILL.md"),
+            "---\nname: local-only-skill\n---\nhi\n",
+        )
+        .unwrap();
         let mut rec = insert_git_skill(&env.store, "local-only-skill", &central_dir);
         rec.source_type = "local".to_string();
         env.store.upsert_skill(&rec).unwrap();
 
-        let err = prepare_skill_update_merge(
-            &env.store,
-            &rec.id,
-            &ProxyConfig::default(),
-            None,
-        )
-        .unwrap_err();
+        let err = prepare_skill_update_merge(&env.store, &rec.id, &ProxyConfig::default(), None)
+            .unwrap_err();
         assert!(err.message.contains("only supported for git"));
     }
 }

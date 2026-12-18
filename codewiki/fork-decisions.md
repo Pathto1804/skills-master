@@ -309,3 +309,14 @@
      - `SkillDetailPanel.tsx` 与 `useSkillDetailActions.tsx`（含 `MySkills`、`PresetDetail`、`WorkspaceView` 卡片菜单）在触发存在 `Baseline` 的已微调 `git`/`skillssh` 技能更新时直接切入全宽 `SkillMergeReview`；`local`/`import` 或无基线技能保留二次确认覆盖守卫；
      - `SkillMergeReview` 提供分组文件树（冲突 / 可自动合并 / 本地新增改动 / 默认折叠的上游更新）、`0 冲突可直接应用`提示、Unified（默认）/ Split 视图切换、Hunk 级「保留本地 / 采用上游 / 两者保留」、Modify/Delete 与 Binary 二选一决策卡，以及单文件内嵌 `SkillCodeEditor` 手动编辑与关闭/取消即删清理。
 - **影响文件**：`src/{lib/tauri.ts,i18n/{en,zh}.json},hooks/useSkillDetailActions.tsx,components/{SkillMergeReview,SkillMergeReview.test,SkillDetailPanel,SkillDetailPanel.test}.tsx,views/{MySkills,PresetDetail,WorkspaceView}.tsx}`、`src-tauri/src/{core/{mod,skill_editor,skill_merge}.rs,commands/skills.rs,lib.rs}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+## [Fork-020] 2026-12-17 — 强化 Merge Review 的本地树保真、取消与事务恢复
+
+- **背景**：Phase 2 Deep 审查发现合并暂存树只复制内容哈希范围内文件，加载中取消无效，应用期间取消可能删除正在读取的上游目录，目录替换后的元数据失败无法恢复，以及计划未绑定完整本地树和来源身份。
+- **决策**：
+  1. **分离内容合并与完整树保留**：内容哈希/三方分类仍沿用既有忽略规则；暂存时另外安全枚举本地完整树，复制忽略文件、空目录与本地链接，不跟随 symlink/junction。计划和应用阶段均检测文件/目录前缀冲突及忽略条目覆盖冲突。
+  2. **收窄临时资源风险**：Unix 合并临时根目录首次创建即设为 0700；准备请求以 request id 登记取消信号，取消会中断远端查询、拉取和本地分类；系统 git merge-file 使用 30 秒超时与取消控制，结束时 kill/wait 回收。
+  3. **绑定计划并串行化应用**：plan 保存内容哈希、完整本地树指纹及来源身份；apply 在 RepoLock 下验证来源与本地状态，并在暂存完成、目录交换前再次核验。MergeSession 的 applying 守卫令并发 cancel 只标记待清理，不会删除 apply 正在读取的上游目录；Merge Review 应用期间也锁定详情面板关闭路径。
+  4. **跨目录、数据库和元数据回滚**：目录交换保留旧技能树，直到 Baseline、SQLite、copy 目标重同步、.skills-manager/ 全部成功。后续失败显式恢复旧技能树与 Baseline、SQLite、部署目标和元数据；任何回滚错误追加到返回错误。仅成功提交后的旧备份清理失败记 log::warn!。
+  5. **保持兼容边界**：不增加第三方依赖，不修改 LATEST_VERSION、SCHEMA_VERSION、MERGE_PROTOCOL_VERSION 或 .skills-manager/ 协议格式。
+- **影响文件**：`src-tauri/src/{core/{skill_merge,git_fetcher,skill_store}.rs,commands/skills.rs}`、`src/{lib/tauri.ts,components/{DetailSheet,SkillMergeReview,SkillMergeReview.test,SkillDetailPanel,SkillDetailPanel.test}.tsx}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。

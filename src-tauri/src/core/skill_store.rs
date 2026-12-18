@@ -381,6 +381,72 @@ impl SkillStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_skill_after_merge(
+        &self,
+        id: &str,
+        source_ref_resolved: Option<&str>,
+        source_subpath: Option<&str>,
+        source_branch: Option<&str>,
+        source_revision: &str,
+        name: &str,
+        description: Option<&str>,
+        content_hash: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        conn.execute(
+            "UPDATE skills
+             SET source_ref_resolved = ?1, source_subpath = ?2, source_branch = ?3,
+                 source_revision = ?4, name = ?5, description = ?6, remote_revision = ?4,
+                 content_hash = ?7, updated_at = ?8, update_status = 'up_to_date',
+                 last_checked_at = ?8, last_check_error = NULL
+             WHERE id = ?9",
+            params![
+                source_ref_resolved,
+                source_subpath,
+                source_branch,
+                source_revision,
+                name,
+                description,
+                content_hash,
+                now,
+                id
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Restore the columns changed by update_skill_after_merge after a later
+    /// filesystem or metadata step fails.
+    pub fn restore_skill_merge_state(&self, previous: &SkillRecord) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE skills
+             SET source_ref_resolved = ?1, source_subpath = ?2, source_branch = ?3,
+                 source_revision = ?4, remote_revision = ?5, name = ?6, description = ?7,
+                 content_hash = ?8, updated_at = ?9, update_status = ?10,
+                 last_checked_at = ?11, last_check_error = ?12
+             WHERE id = ?13",
+            params![
+                previous.source_ref_resolved,
+                previous.source_subpath,
+                previous.source_branch,
+                previous.source_revision,
+                previous.remote_revision,
+                previous.name,
+                previous.description,
+                previous.content_hash,
+                previous.updated_at,
+                previous.update_status,
+                previous.last_checked_at,
+                previous.last_check_error,
+                previous.id
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn update_skill_source_ref(&self, id: &str, source_ref: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

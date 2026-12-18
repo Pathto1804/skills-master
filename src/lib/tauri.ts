@@ -413,11 +413,17 @@ export const resetSkillToBaseline = (skillId: string, relativePath?: string | nu
     relativePath: relativePath ?? null,
   });
 
-export const prepareSkillUpdateMerge = (skillId: string) =>
-  invoke<MergePlan>("prepare_skill_update_merge", { skillId });
+export const prepareSkillUpdateMerge = (skillId: string, requestId: string) =>
+  invoke<MergePlan>("prepare_skill_update_merge", { skillId, requestId });
 
-export const cancelSkillUpdateMerge = (planToken: string) =>
-  invoke<void>("cancel_skill_update_merge", { planToken });
+export const cancelSkillUpdateMerge = (
+  planToken: string | null,
+  requestId?: string | null
+) =>
+  invoke<void>("cancel_skill_update_merge", {
+    planToken,
+    requestId: requestId ?? null,
+  });
 
 export const applySkillUpdateMerge = (
   skillId: string,

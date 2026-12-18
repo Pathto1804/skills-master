@@ -23,6 +23,8 @@ interface DetailSheetProps {
   aside?: ReactNode;
   /** Expand main column past 760px and stretch full height for editors/diffs. */
   fullWidth?: boolean;
+  /** Keep parent close gestures disabled while an operation cannot be canceled safely. */
+  closeDisabled?: boolean;
   onClose: () => void;
   /** Main column. */
   children: ReactNode;
@@ -38,13 +40,14 @@ export function DetailSheet({
   subtitle,
   aside,
   fullWidth = false,
+  closeDisabled = false,
   onClose,
   children,
 }: DetailSheetProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || closeDisabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       const sheet = sheetRef.current;
@@ -58,7 +61,7 @@ export function DetailSheet({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, closeDisabled, onClose]);
 
   if (!open) return null;
 
@@ -71,12 +74,13 @@ export function DetailSheet({
       className={cn("fixed right-0 bottom-0 left-[220px] z-40 isolate", IS_MACOS ? "top-[28px]" : "top-0")}
     >
       <div
+        data-testid="detail-sheet-backdrop"
         className={
           IS_MACOS
             ? "absolute inset-0 z-0 bg-black/65"
             : "absolute inset-0 z-0 bg-black/60 backdrop-blur-sm"
         }
-        onClick={onClose}
+        onClick={closeDisabled ? undefined : onClose}
       />
       {/* Dark mode drops to the page background, as the library grid does:
           bg-secondary sits too close to surface there for the panels to read. */}
@@ -96,7 +100,10 @@ export function DetailSheet({
               {actions}
               <button
                 type="button"
+                data-testid="detail-sheet-close"
                 onClick={onClose}
+                disabled={closeDisabled}
+                aria-disabled={closeDisabled}
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors outline-none hover:bg-surface-hover hover:text-secondary"
               >
                 <X className="h-4 w-4" />

@@ -785,26 +785,36 @@ pub async fn reset_skill_to_baseline(
 #[tauri::command]
 pub async fn prepare_skill_update_merge(
     skill_id: String,
+    request_id: String,
     store: State<'_, Arc<SkillStore>>,
 ) -> Result<crate::core::skill_merge::MergePlanDto, AppError> {
     let store = store.inner().clone();
-    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel = crate::core::skill_merge::register_prepare_cancellation(&request_id)?;
+    let finish_request_id = request_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let proxy_config = store.proxy_config();
-        crate::core::skill_merge::prepare_skill_update_merge(
+        let result = crate::core::skill_merge::prepare_skill_update_merge(
             &store,
             &skill_id,
             &proxy_config,
             Some(&cancel),
-        )
+        );
+        crate::core::skill_merge::finish_prepare_cancellation(&finish_request_id);
+        result
     })
     .await?
 }
 
 #[tauri::command]
-pub async fn cancel_skill_update_merge(plan_token: String) -> Result<(), AppError> {
+pub async fn cancel_skill_update_merge(
+    plan_token: Option<String>,
+    request_id: Option<String>,
+) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::core::skill_merge::cancel_skill_update_merge(&plan_token)
+        crate::core::skill_merge::cancel_skill_update_merge_request(
+            plan_token.as_deref(),
+            request_id.as_deref(),
+        )
     })
     .await?
 }
@@ -4443,6 +4453,104 @@ pub fn swap_skill_directory(staged_path: &Path, current_path: &Path) -> Result<(
     Ok(())
 }
 
+/// Replace a skill directory while retaining its old tree until related
+/// metadata and deployment work has committed.
+pub fn swap_skill_directory_retaining_backup(
+    staged_path: &Path,
+    current_path: &Path,
+) -> Result<PathBuf, AppError> {
+    let backup_path = current_path.with_file_name(format!(
+        ".{}.backup-{}",
+        current_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "skill".to_string()),
+        uuid::Uuid::new_v4()
+    ));
+
+    match current_path.symlink_metadata() {
+        Ok(_) => std::fs::rename(current_path, &backup_path)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    if let Err(swap_error) = std::fs::rename(staged_path, current_path) {
+        let restore_result = match backup_path.symlink_metadata() {
+            Ok(_) => std::fs::rename(&backup_path, current_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+        return match restore_result {
+            Ok(()) => Err(swap_error.into()),
+            Err(restore_error) => Err(AppError::internal(format!(
+                "Failed to install staged skill directory: {swap_error}; failed to restore the prior directory: {restore_error}"
+            ))),
+        };
+    }
+
+    Ok(backup_path)
+}
+
+/// Restore a directory swap created by swap_skill_directory_retaining_backup.
+/// Every failed recovery operation is returned to the caller.
+pub fn restore_skill_directory_backup(
+    backup_path: &Path,
+    current_path: &Path,
+) -> Result<(), AppError> {
+    match backup_path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(AppError::internal(format!(
+                "Prior skill directory backup is missing at {}",
+                backup_path.display()
+            )));
+        }
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
+    }
+
+    let failed_new_path = current_path.with_file_name(format!(
+        ".{}.rollback-{}",
+        current_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "skill".to_string()),
+        uuid::Uuid::new_v4()
+    ));
+    let moved_new = match current_path.symlink_metadata() {
+        Ok(_) => {
+            std::fs::rename(current_path, &failed_new_path)?;
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+
+    if let Err(restore_error) = std::fs::rename(backup_path, current_path) {
+        let recover_new_error = if moved_new {
+            std::fs::rename(&failed_new_path, current_path).err()
+        } else {
+            None
+        };
+        return match recover_new_error {
+            Some(recover_new_error) => Err(AppError::internal(format!(
+                "Failed to restore prior skill directory: {restore_error}; failed to put the staged directory back: {recover_new_error}"
+            ))),
+            None => Err(AppError::internal(format!(
+                "Failed to restore prior skill directory: {restore_error}"
+            ))),
+        };
+    }
+
+    if moved_new {
+        remove_path_if_exists(&failed_new_path)?;
+    }
+    Ok(())
+}
+
+pub fn cleanup_skill_directory_backup(backup_path: &Path) -> Result<(), AppError> {
+    remove_path_if_exists(backup_path)
+}
+
 pub fn resync_copy_targets(store: &SkillStore, skill_id: &str) -> Result<(), AppError> {
     let skill = store
         .get_skill_by_id(skill_id)
@@ -4966,10 +5074,26 @@ pub async fn batch_import_folder(
 }
 
 fn remove_path_if_exists(path: &Path) -> Result<(), AppError> {
-    if path.is_dir() {
-        std::fs::remove_dir_all(path)?;
-    } else if path.exists() {
-        std::fs::remove_file(path)?;
+    match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileTypeExt;
+                if meta.file_type().is_symlink_dir() {
+                    std::fs::remove_dir(path)?;
+                } else {
+                    std::fs::remove_file(path)?;
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                std::fs::remove_file(path)?;
+            }
+        }
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path)?,
+        Ok(_) => std::fs::remove_file(path)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     Ok(())
 }
