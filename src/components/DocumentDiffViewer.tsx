@@ -1,224 +1,107 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { EditorState } from "@codemirror/state";
+import { EditorView, lineNumbers } from "@codemirror/view";
+import { markdown } from "@codemirror/lang-markdown";
+import { MergeView, unifiedMergeView } from "@codemirror/merge";
+import { Columns2, Rows2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "../utils";
+import { useOptionalThemeContext } from "../context/ThemeContext";
+import { createSkillEditorTheme, skillSyntaxHighlighting } from "../lib/cmTheme";
 import { diffExceedsBudget } from "../lib/diffBudget";
+import { cn } from "../utils";
+
+export type DiffLayout = "unified" | "split";
 
 interface DocumentDiffViewerProps {
   original: string;
   updated: string;
+  /** Used to enable markdown highlighting for `.md` / `.markdown` files. */
+  filePath?: string;
+  /** Controlled layout; when omitted a compact Unified/Split switch is shown. */
+  layout?: DiffLayout;
+  /** Split-only column identities rendered in a 28px header row above the diff. */
+  leftLabel?: string;
+  rightLabel?: string;
   className?: string;
 }
 
-type DiffRow =
-  | { type: "context"; leftNumber: number; rightNumber: number; leftContent: string; rightContent: string }
-  | { type: "removed"; leftNumber: number; rightNumber: null; leftContent: string; rightContent: "" }
-  | { type: "added"; leftNumber: null; rightNumber: number; leftContent: ""; rightContent: string };
-
-interface DiffHunk {
-  id: string;
-  leftStart: number;
-  leftCount: number;
-  rightStart: number;
-  rightCount: number;
-  rows: DiffRow[];
-}
-
-const CONTEXT_LINES = 3;
-
-function buildDiffRows(original: string, updated: string): DiffRow[] {
-  const left = original.split("\n");
-  const right = updated.split("\n");
-  const dp = Array.from({ length: left.length + 1 }, () => Array<number>(right.length + 1).fill(0));
-
-  for (let i = left.length - 1; i >= 0; i -= 1) {
-    for (let j = right.length - 1; j >= 0; j -= 1) {
-      if (left[i] === right[j]) {
-        dp[i][j] = dp[i + 1][j + 1] + 1;
-      } else {
-        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-  }
-
-  const rows: DiffRow[] = [];
-  let i = 0;
-  let j = 0;
-  let leftNumber = 1;
-  let rightNumber = 1;
-
-  while (i < left.length && j < right.length) {
-    if (left[i] === right[j]) {
-      rows.push({
-        type: "context",
-        leftNumber,
-        rightNumber,
-        leftContent: left[i],
-        rightContent: right[j],
-      });
-      i += 1;
-      j += 1;
-      leftNumber += 1;
-      rightNumber += 1;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      rows.push({
-        type: "removed",
-        leftNumber,
-        rightNumber: null,
-        leftContent: left[i],
-        rightContent: "",
-      });
-      i += 1;
-      leftNumber += 1;
-    } else {
-      rows.push({
-        type: "added",
-        leftNumber: null,
-        rightNumber,
-        leftContent: "",
-        rightContent: right[j],
-      });
-      j += 1;
-      rightNumber += 1;
-    }
-  }
-
-  while (i < left.length) {
-    rows.push({
-      type: "removed",
-      leftNumber,
-      rightNumber: null,
-      leftContent: left[i],
-      rightContent: "",
-    });
-    i += 1;
-    leftNumber += 1;
-  }
-
-  while (j < right.length) {
-    rows.push({
-      type: "added",
-      leftNumber: null,
-      rightNumber,
-      leftContent: "",
-      rightContent: right[j],
-    });
-    j += 1;
-    rightNumber += 1;
-  }
-
-  return rows;
-}
-
-function buildHunks(rows: DiffRow[]): DiffHunk[] {
-  const changedIndexes = rows
-    .map((row, index) => ({ row, index }))
-    .filter(({ row }) => row.type !== "context")
-    .map(({ index }) => index);
-
-  if (changedIndexes.length === 0) return [];
-
-  const hunks: DiffHunk[] = [];
-  let start = Math.max(0, changedIndexes[0] - CONTEXT_LINES);
-  let end = Math.min(rows.length - 1, changedIndexes[0] + CONTEXT_LINES);
-
-  for (let i = 1; i < changedIndexes.length; i += 1) {
-    const nextStart = Math.max(0, changedIndexes[i] - CONTEXT_LINES);
-    const nextEnd = Math.min(rows.length - 1, changedIndexes[i] + CONTEXT_LINES);
-    if (nextStart <= end + 1) {
-      end = Math.max(end, nextEnd);
-    } else {
-      hunks.push(createHunk(rows, start, end, hunks.length));
-      start = nextStart;
-      end = nextEnd;
-    }
-  }
-
-  hunks.push(createHunk(rows, start, end, hunks.length));
-  return hunks;
-}
-
-function createHunk(rows: DiffRow[], start: number, end: number, index: number): DiffHunk {
-  const hunkRows = rows.slice(start, end + 1);
-  const leftNumbers = hunkRows.flatMap((row) => (row.leftNumber == null ? [] : [row.leftNumber]));
-  const rightNumbers = hunkRows.flatMap((row) => (row.rightNumber == null ? [] : [row.rightNumber]));
-
-  return {
-    id: `hunk-${index}-${start}-${end}`,
-    leftStart: leftNumbers[0] ?? 0,
-    leftCount: leftNumbers.length,
-    rightStart: rightNumbers[0] ?? 0,
-    rightCount: rightNumbers.length,
-    rows: hunkRows,
-  };
-}
-
-function cellTone(type: DiffRow["type"], side: "left" | "right") {
-  if (type === "removed" && side === "left") {
-    return {
-      lineNoClass: "bg-[#ffd7d5] text-red-900 dark:bg-[#3c1618] dark:text-red-200",
-      codeClass: "bg-[#ffebe9] text-red-950 dark:bg-[#2d1013] dark:text-red-50",
-      codeStyle: { boxShadow: "inset 3px 0 0 #cf222e" },
-      markerClass: "text-red-700 dark:text-red-300",
-    };
-  }
-  if (type === "added" && side === "right") {
-    return {
-      lineNoClass: "bg-[#aceebb] text-emerald-900 dark:bg-[#1b4721] dark:text-emerald-200",
-      codeClass: "bg-[#dafbe1] text-emerald-950 dark:bg-[#12261e] dark:text-emerald-50",
-      codeStyle: { boxShadow: "inset 3px 0 0 #1a7f37" },
-      markerClass: "text-emerald-700 dark:text-emerald-300",
-    };
-  }
-  return {
-    lineNoClass: "bg-surface-hover text-faint",
-    codeClass: "bg-bg-secondary text-secondary",
-    codeStyle: undefined,
-    markerClass: "text-faint",
-  };
-}
-
-function DiffCell({
-  number,
-  content,
-  type,
-  side,
-}: {
-  number: number | null;
-  content: string;
-  type: DiffRow["type"];
-  side: "left" | "right";
-}) {
-  const tone = cellTone(type, side);
-  const marker = side === "left" ? (type === "removed" ? "-" : " ") : (type === "added" ? "+" : " ");
-
-  return (
-    <>
-      <td
-        className={cn("w-14 select-none border-r border-border-subtle px-3 text-right font-mono text-[12px]", tone.lineNoClass)}
-      >
-        {number ?? ""}
-      </td>
-      <td
-        className={cn("border-r border-border-subtle px-3 font-mono text-[13px] leading-6", tone.codeClass)}
-        style={tone.codeStyle}
-      >
-        <span className={cn("mr-3 inline-block w-3 select-none text-center font-semibold", tone.markerClass)}>
-          {marker}
-        </span>
-        <span className="whitespace-pre-wrap break-words">{content || " "}</span>
-      </td>
-    </>
-  );
-}
-
-export function DocumentDiffViewer({ original, updated, className }: DocumentDiffViewerProps) {
+export function DocumentDiffViewer({
+  original,
+  updated,
+  filePath,
+  layout,
+  leftLabel,
+  rightLabel,
+  className,
+}: DocumentDiffViewerProps) {
   const { t } = useTranslation();
+  const themeCtx = useOptionalThemeContext();
+  const isDark =
+    themeCtx?.resolvedTheme === "dark" ||
+    (themeCtx == null &&
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark"));
+
+  const [internalLayout, setInternalLayout] = useState<DiffLayout>("split");
+  const effectiveLayout = layout ?? internalLayout;
+
   const tooLarge = useMemo(() => diffExceedsBudget(original, updated), [original, updated]);
-  const rows = useMemo(
-    () => (tooLarge ? [] : buildDiffRows(original, updated)),
-    [tooLarge, original, updated]
-  );
-  const hunks = useMemo(() => buildHunks(rows), [rows]);
+  const noChanges = !tooLarge && original === updated;
+  const markdownEnabled = !!filePath && /\.(md|markdown)$/i.test(filePath);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (tooLarge || noChanges) return;
+    const parent = containerRef.current;
+    if (!parent) return;
+
+    const readOnlyExtensions = [
+      lineNumbers(),
+      EditorState.readOnly.of(true),
+      EditorView.editable.of(false),
+      EditorView.lineWrapping,
+      skillSyntaxHighlighting,
+      createSkillEditorTheme(isDark),
+      EditorState.phrases.of({
+        "$ unchanged lines": t("mySkills.localDiff.collapsedUnchanged"),
+      }),
+      ...(markdownEnabled ? [markdown()] : []),
+    ];
+
+    if (effectiveLayout === "unified") {
+      const state = EditorState.create({
+        doc: updated,
+        extensions: [
+          ...readOnlyExtensions,
+          unifiedMergeView({
+            original,
+            highlightChanges: true,
+            gutter: true,
+            allowInlineDiffs: true,
+            collapseUnchanged: { margin: 3, minSize: 4 },
+            mergeControls: false,
+          }),
+        ],
+      });
+      const view = new EditorView({ state, parent });
+      return () => {
+        view.destroy();
+      };
+    }
+
+    const merge = new MergeView({
+      parent,
+      a: { doc: original, extensions: readOnlyExtensions },
+      b: { doc: updated, extensions: readOnlyExtensions },
+      highlightChanges: true,
+      gutter: true,
+      collapseUnchanged: { margin: 3, minSize: 4 },
+    });
+    return () => {
+      merge.destroy();
+    };
+  }, [effectiveLayout, isDark, markdownEnabled, noChanges, original, t, tooLarge, updated]);
 
   if (tooLarge) {
     return (
@@ -228,7 +111,7 @@ export function DocumentDiffViewer({ original, updated, className }: DocumentDif
     );
   }
 
-  if (hunks.length === 0) {
+  if (noChanges) {
     return (
       <div className={cn("rounded-xl border border-border-subtle bg-bg-secondary px-4 py-6 text-center", className)}>
         <div className="text-[13px] font-medium text-secondary">No content changes</div>
@@ -237,42 +120,56 @@ export function DocumentDiffViewer({ original, updated, className }: DocumentDif
   }
 
   return (
-    <div className={cn("space-y-4", className)}>
-      {hunks.map((hunk) => (
-        <div key={hunk.id} className="overflow-hidden rounded-xl border border-border-subtle bg-bg-secondary">
-          <div className="grid grid-cols-2 border-b border-border-subtle bg-[#ddf4ff] dark:bg-[#0c2d40]">
-            <div className="border-r border-border-subtle px-3 py-2 font-mono text-[11px] text-sky-800 dark:text-sky-300">
-              @@ -{hunk.leftStart},{hunk.leftCount}
-            </div>
-            <div className="px-3 py-2 font-mono text-[11px] text-sky-800 dark:text-sky-300">
-              @@ +{hunk.rightStart},{hunk.rightCount}
-            </div>
+    <div
+      data-testid="document-diff-viewer"
+      className={cn("overflow-hidden rounded-xl border border-border-subtle bg-surface", className)}
+    >
+      {effectiveLayout === "split" && (leftLabel || rightLabel) && (
+        <div
+          data-testid="diff-split-header"
+          className="grid h-7 grid-cols-2 border-b border-border-subtle bg-bg-secondary text-[11px] font-medium text-muted"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 px-3">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500/70" />
+            <span className="truncate">{leftLabel}</span>
           </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full border-collapse">
-              <tbody>
-                {hunk.rows.map((row, index) => (
-                  <tr key={`${hunk.id}-${index}`} className="border-b border-border-subtle/80 last:border-b-0">
-                    <DiffCell
-                      number={row.leftNumber}
-                      content={row.leftContent}
-                      type={row.type}
-                      side="left"
-                    />
-                    <DiffCell
-                      number={row.rightNumber}
-                      content={row.rightContent}
-                      type={row.type}
-                      side="right"
-                    />
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="flex min-w-0 items-center gap-1.5 border-l border-border-subtle px-3">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70" />
+            <span className="truncate">{rightLabel}</span>
           </div>
         </div>
-      ))}
+      )}
+      {layout === undefined && (
+        <div className="flex items-center justify-end border-b border-border-subtle bg-surface px-2.5 py-1.5">
+          <div className="app-segmented">
+            <button
+              type="button"
+              aria-pressed={effectiveLayout === "unified"}
+              onClick={() => setInternalLayout("unified")}
+              className={cn(
+                "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                effectiveLayout === "unified" && "app-segmented-button-active"
+              )}
+            >
+              <Rows2 className="h-3.5 w-3.5" />
+              {t("mySkills.localDiff.unified")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveLayout === "split"}
+              onClick={() => setInternalLayout("split")}
+              className={cn(
+                "app-segmented-button inline-flex items-center gap-1 py-1 text-[12px]",
+                effectiveLayout === "split" && "app-segmented-button-active"
+              )}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              {t("mySkills.localDiff.split")}
+            </button>
+          </div>
+        </div>
+      )}
+      <div ref={containerRef} className="cm-skill-editor cm-skill-merge cm-doc-diff-surface" />
     </div>
   );
 }

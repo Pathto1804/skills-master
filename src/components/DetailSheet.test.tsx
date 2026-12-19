@@ -48,3 +48,53 @@ describe("DetailSheet fullWidth", () => {
     expect(fullBodyParent?.className).toContain("flex-1");
   });
 });
+
+describe("DetailSheet compactHeader and flushBody", () => {
+  it("renders a 48px compact workbar and removes body padding when flush", async () => {
+    const onClose = vi.fn();
+    await act(async () =>
+      root.render(
+        <DetailSheet
+          open
+          title="Demo"
+          fullWidth
+          flushBody
+          compactHeader={<span>Workbar</span>}
+          onClose={onClose}
+        >
+          <div data-testid="sheet-body">Body</div>
+        </DetailSheet>
+      )
+    );
+    const header = document.body.querySelector("header")!;
+    expect(header.className).toContain("h-12");
+    expect(header.textContent).toContain("Workbar");
+    const outer = document.body.querySelector("[data-testid=sheet-body]")?.parentElement?.parentElement;
+    expect(outer?.className).not.toContain("px-6");
+    const close = document.body.querySelector<HTMLButtonElement>("[data-testid=detail-sheet-close]")!;
+    expect(close).not.toBeNull();
+    await act(async () => close.click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the compact close button disabled while locked", async () => {
+    const onClose = vi.fn();
+    await act(async () =>
+      root.render(
+        <DetailSheet
+          open
+          title="Demo"
+          compactHeader={<span>Workbar</span>}
+          closeDisabled
+          onClose={onClose}
+        >
+          <div>Body</div>
+        </DetailSheet>
+      )
+    );
+    const close = document.body.querySelector<HTMLButtonElement>("[data-testid=detail-sheet-close]")!;
+    expect(close.disabled).toBe(true);
+    await act(async () => close.click());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

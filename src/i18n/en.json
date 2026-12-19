@@ -346,7 +346,10 @@
         "modified": "Modified"
       },
       "execBit": "Permission {{before}} → {{after}}",
+      "changedFiles": "{{count}} files changed",
       "collapsedHint": "{{count}} files changed. Click a file to see its changes.",
+      "localLabel": "Current local",
+      "upstreamLabel": "Upstream source",
       "truncated": "Showing the first {{count}} changed files; more files changed. Updating applies every change.",
       "summary": {
         "binary": "Binary file changed",
@@ -552,7 +555,9 @@
       "newFilePlaceholder": "references/notes.md",
       "deleteFileTitle": "Delete file",
       "deleteFileConfirm": "Delete \"{{path}}\" from this skill?",
-      "fileDeleted": "Deleted {{path}}"
+      "fileDeleted": "Deleted {{path}}",
+      "showAside": "Show info",
+      "hideAside": "Hide info"
     },
     "editor": {
       "edit": "Edit",
@@ -563,6 +568,10 @@
       "unsaved": "Unsaved",
       "sourceOnly": "Source",
       "splitPreview": "Split Preview",
+      "fileRail": "Files",
+      "toggleFileRail": "Toggle file list",
+      "cursorPosition": "Ln {{line}}, Col {{col}} · {{count}} lines",
+      "saveShortcut": "⌘/Ctrl+S to save",
       "frontmatterWarning": "Frontmatter warning",
       "externalModified": "This file was modified externally on disk.",
       "reloadFromDisk": "Reload from disk",
@@ -575,6 +584,9 @@
     "localDiff": {
       "unified": "Unified",
       "split": "Split",
+      "collapsedUnchanged": "$ unchanged lines",
+      "baseline": "Baseline",
+      "local": "Local",
       "truncated": "Showing the first {{count}} changed files.",
       "revertHunk": "Revert hunk",
       "revertFile": "Revert this file",
@@ -584,6 +596,10 @@
       "fileReverted": "Reverted {{path}} to baseline",
       "skillReverted": "Reset skill to baseline",
       "noChanges": "No local changes against baseline"
+    },
+    "workspaceDiff": {
+      "agentCopy": "Agent copy",
+      "library": "Central library"
     },
     "mergeReview": {
       "title": "Merge Review",

@@ -320,3 +320,57 @@
   4. **跨目录、数据库和元数据回滚**：目录交换保留旧技能树，直到 Baseline、SQLite、copy 目标重同步、.skills-manager/ 全部成功。后续失败显式恢复旧技能树与 Baseline、SQLite、部署目标和元数据；任何回滚错误追加到返回错误。仅成功提交后的旧备份清理失败记 log::warn!。
   5. **保持兼容边界**：不增加第三方依赖，不修改 LATEST_VERSION、SCHEMA_VERSION、MERGE_PROTOCOL_VERSION 或 .skills-manager/ 协议格式。
 - **影响文件**：`src-tauri/src/{core/{skill_merge,git_fetcher,skill_store}.rs,commands/skills.rs}`、`src/{lib/tauri.ts,components/{DetailSheet,SkillMergeReview,SkillMergeReview.test,SkillDetailPanel,SkillDetailPanel.test}.tsx}`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-021] 2026-12-17 — 统一高性能 Diff 引擎、双主题 CodeMirror 配色与 Diff 宽屏布局（UI 重构 Phase 1）
+
+- **状态**：`accepted`（`feat/skill-editor-ui-redesign` 分支落地中）
+- **背景**：旧 `DocumentDiffViewer` 使用 O(N×M) 二维 DP 与全量 `<table>` 渲染，大文件卡顿且逐行硬格线/刺眼蓝色块头与整体设计语言不一致；CodeMirror 编辑器仍使用 `defaultHighlightStyle`，缺少亮/暗双主题语义配色；Diff 标签与 300px 右侧属性栏挤占对比宽度。
+- **决策**：
+  1. **共享 CM6 主题（`src/lib/cmTheme.ts` + `src/index.css`）**：`:root`/`.dark` 扩展 `--cm-syntax-*` 语法色与低饱和 `--cm-diff-*` 行底色/词级高亮/2px 语义边条/折叠条配色；导出 `skillSyntaxHighlighting` 与 `createSkillEditorTheme(isDark)`，由 `SkillCodeEditor` 与 `SkillLocalDiffEditor` 统一复用（无新增 npm 依赖，`@lezer/highlight` 使用既有传递依赖）。
+  2. **虚拟化只读 Diff（`DocumentDiffViewer.tsx`）**：移除 DP 与 `<table>`，改用 `@codemirror/merge` 的 `unifiedMergeView` / `MergeView`（只读、`collapseUnchanged: { margin: 3, minSize: 4 }`、词级 inline diff、视口虚拟滚动），支持 `filePath` 触发 Markdown 高亮与可控 `layout`；未传 `layout` 时内置紧凑 Unified/Split 切换；保留 `diffExceedsBudget` 与空态；渲染容器标记 `data-testid="document-diff-viewer"`，消除全部十六进制颜色字面量并移除 `check-ui-spec.mjs` 中对应豁免。
+  3. **来源 Diff 与宽屏布局（`SkillSourceDiffViewer.tsx` / `SkillDetailPanel.tsx`）**：顶部新增变更文件计数与 Unified/Split 切换（默认 Split），透传 `layout` 与 `entry.relative_path`；保留 `EXPAND_ALL_MAX = 3` 与单文件展开策略 (#658)；`diff`/`workspace_diff`/`local_diff` 标签下 `DetailSheet` 自动 `fullWidth` 并默认隐藏右侧 `aside`，工具栏提供属性栏显隐切换，切回阅读标签自动恢复。
+  4. **i18n 与测试**：`en.json`/`zh.json` 同步新增 `sourceDiff.changedFiles`、`detail.showAside`、`detail.hideAside`；更新 `SkillSourceDiffViewer.test.tsx` 与 `SkillDetailPanel.test.tsx` 覆盖新容器、布局切换、宽屏/属性栏切换与折叠/超预算/截断场景。
+- **影响文件**：`src/index.css`、`src/lib/cmTheme.ts`、`src/components/{DocumentDiffViewer,SkillSourceDiffViewer,SkillCodeEditor,SkillLocalDiffEditor,SkillDetailPanel}.tsx`、`src/components/{SkillSourceDiffViewer,SkillDetailPanel}.test.tsx`、`src/i18n/{en,zh}.json`、`scripts/check-ui-spec.mjs`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-022] 2026-12-17 — 沉浸式编辑器工作台、按需懒加载与 Phase 1 审核微调（UI 重构 Phase 2）
+
+- **状态**：`accepted`（`feat/skill-editor-ui-redesign` 分支落地中）
+- **背景**：编辑态表单状态与 `draft` 字符串全部挂在 1800+ 行 `SkillDetailPanel` 中，每次按键触发整棵详情树重渲染；默认 ~140px 大头与带内边距的套娃卡片不适配沉浸式编辑；Diff 只读视图缺少行号且固定高度使短 Diff 留白。
+- **决策**：
+  1. **紧凑头部与无缝画布（`DetailSheet.tsx`）**：新增可选 `compactHeader`（渲染 `h-12` 单行工作栏，保留 `data-testid="detail-sheet-close"` 与 `closeDisabled`）与 `flushBody`（`fullWidth && flushBody` 时移除 `px-6 pt-4 pb-6`）；不传时保持原有结构与测试。
+  2. **高性能编辑器（`SkillCodeEditor.tsx` / `SkillLocalDiffEditor.tsx`）**：用 `lastEmittedValueRef` 记录用户编辑 emit 值，外部 `value`/`localText` 同步时相等即跳过，避免每次按键 `doc.toString()`；`SkillCodeEditor` 新增 `seamless` 与仅在行列/总行数变化时触发的 `onCursorChange`。
+  3. **独立工作台（`SkillEditorWorkbench.tsx`）**：迁移编辑态局部状态（draft/savedContent/diskHash/editable/reason/viewMode/防抖预览/`useDeferredValue`/`React.memo` 预览/cursorInfo/fileRailOpen/externalConflict/frontmatterWarning/saving/新建文件表单）与全部安全机制（`app-files-changed` 冲突条、`CONFLICT_EXTERNAL_MODIFIED`、切文件/退出/关闭未保存拦截、binary/too_large 提示与外部打开）；`SkillDetailPanel` 仅保留 `editingFilePath` 与 `editorDirty`，通过回调 ref + portal 将工作栏放入 `DetailSheet.compactHeader`，`flushBody` 实现无套娃圆角的 IDE 布局。
+  4. **按需懒加载与 Diff 微调**：`SkillDetailPanel` 以 `React.lazy` + `Suspense` 加载 `SkillEditorWorkbench`、`SkillLocalDiffEditor`、`SkillMergeReview`；`DocumentDiffViewer` 只读扩展补 `lineNumbers()`；`.cm-doc-diff-surface` 改为 `min-height: 120px` 自适应高度并对 `.cm-scroller`/`.cm-mergeView` 设 `max-height: min(68vh, 680px); overflow: auto;` 保持长 Diff 虚拟滚动。
+  5. **i18n 与测试**：`en.json`/`zh.json` 同步新增编辑器文件栏、光标位置与保存快捷键文案；更新 `DetailSheet.test.tsx`（紧凑头部/flushBody/禁用关闭）与 `SkillDetailPanel.test.tsx`（工作台文件栏切换、未保存拦截与冲突条），保留全部既有断言。
+- **影响文件**：`src/components/{DetailSheet,SkillCodeEditor,SkillLocalDiffEditor,DocumentDiffViewer,SkillEditorWorkbench,SkillDetailPanel}.tsx`、`src/components/{DetailSheet,SkillDetailPanel}.test.tsx`、`src/index.css`、`src/i18n/{en,zh}.json`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-023] 2026-12-17 — 源码/分屏不重建编辑器、Merge Review 与 Local Diff 无缝工作台对齐（UI 重构 Phase 3）
+
+- **状态**：`accepted`（`feat/skill-editor-ui-redesign` 分支落地中）
+- **背景**：Phase 2 的 `SkillEditorWorkbench` 在源码与分屏模式间使用两套 JSX 分支，切换会卸载并重建 `SkillCodeEditor`，丢失光标与撤销历史；`SkillMergeReview` 与 `SkillLocalDiffEditor` 仍使用多层分离的 `rounded-xl` 卡片与 `gap-3`，与无缝工作台视觉不统一。
+- **决策**：
+  1. **编辑器实例保持（`SkillEditorWorkbench.tsx`）**：合并源码/分屏为同一 `flex min-h-0 flex-1` 结构，左侧始终渲染同一个 `SkillCodeEditor key={active.relativePath}`（`min-w-0 flex-1`），右侧仅在 `viewMode === "split" && isMarkdown` 时挂载 `w-1/2` 预览区，切换不再卸载 CodeMirror 实例。
+  2. **Merge Review 无缝布局（`SkillDetailPanel.tsx` / `SkillMergeReview.tsx`）**：`mergeReviewActive` 时启用 `DetailSheet` 的 `compactHeader`（返回/取消 + 合并审查标题 + 技能名，关闭按钮继续受 `mergeReviewApplying` 锁定）与 `flushBody`；`SkillMergeReview` 去掉外层三层圆角卡片与缝隙，改为顶部状态条（`border-b`）、250px 固定文件树（`border-r`）+ 右侧审查画布、底部提交栏（`border-t`）的 1px 分割工作台；手动编辑传入 `seamless`；保留 `skill-merge-review` / `apply-merge-btn`、决议逻辑、冲突标记检查与 apply 锁定行为。
+  3. **Local Diff 统一面板（`SkillLocalDiffEditor.tsx`）**：顶部操作栏、外部冲突/Frontmatter 提示、文件切换栏与 `MergeCodeMirrorSurface` 收敛进同一个 `rounded-xl border border-border-subtle bg-surface overflow-hidden` 面板，内部以 `border-b` 分隔，移除编辑器外层边框与圆角。
+  4. **测试与文档**：补充 `SkillDetailPanel.test.tsx` 验证源码/分屏切换复用同一编辑器 DOM、Merge Review 紧凑工作栏与取消按钮锁定；同步 `codewiki/modules.md` 与 `fork-decisions.md`。
+- **影响文件**：`src/components/{SkillEditorWorkbench,SkillDetailPanel,SkillMergeReview,SkillLocalDiffEditor}.tsx`、`src/components/SkillDetailPanel.test.tsx`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-024] 2026-12-17 — 单滚动 Diff 画布、Split 身份列头、收敛工具栏与来源差异一键编辑（UI 重构 Phase 4）
+
+- **状态**：`accepted`（`feat/skill-editor-ui-redesign` 分支落地中）
+- **背景**：`DocumentDiffViewer` 在 `.cm-scroller` 与 `.cm-mergeView` 上同时设置 `max-height`/`overflow`，Split 模式出现中间双滚动条与左右错位；旧 `.cm-diff-*` 底色偏重，整段 Markdown 新增呈刺眼绿色块；来源差异工具条堆叠成多行且 `Unified/Split` 在 zh 仍为英文；Diff 页属性栏按钮为孤立图标；来源差异文件头无法直接进入编辑器。
+- **决策**：
+  1. **单一滚动容器与柔和 Diff 配色（`src/index.css`）**：彻底移除 `.cm-doc-diff-surface .cm-scroller` 的 `max-height`/`overflow`，改由 `.cm-doc-diff-surface` 外层（`max-height: min(72vh, 720px); min-height: 120px; overflow-y: auto; overflow-x: hidden`）唯一负责垂直滚动；`.cm-mergeView` 设为 `height: auto; overflow: visible`、`.cm-editor` 设为 `height: auto`、`.cm-scroller` 仅 `overflow-x: auto; overflow-y: visible`，保证 Split 左右同滚且行级对齐；`.cm-skill-merge .cm-mergeView` 仅外层 `height: 100%; overflow-y: auto`，内部 `.cm-scroller` 不独立纵向滚动；亮/暗主题 `--cm-diff-added-bg`/`--cm-diff-removed-bg` 调淡为 6%–10% 低饱和 rgba，词级 `--cm-diff-added-text-bg`/`--cm-diff-removed-text-bg` 柔和化并去除下划线，保留 2px 左侧语义边条。
+  2. **Split 28px 身份列头与 CM6 折叠短语本地化（`DocumentDiffViewer.tsx` / `SkillLocalDiffEditor.tsx`）**：核实 `@codemirror/merge` 折叠提示原串为 `"$ unchanged lines"`，通过 `EditorState.phrases.of` 注入 `mySkills.localDiff.collapsedUnchanged`（en 保持一致、zh 为「展开 $ 行未变更内容」）并同时应用于只读 Diff 与本地 Diff 编辑器；`DocumentDiffViewer` 新增 `leftLabel`/`rightLabel` 可选 props，Split 且存在标签时渲染 `h-7` 双列头（红/绿身份点与中缝边框）；`SkillLocalDiffEditor` Split 模式在 `MergeCodeMirrorSurface` 上方渲染 `原始基线`/`当前本地` 双列头。
+  3. **顶栏收敛为单行并全中文化（`SkillDetailPanel.tsx` / `SkillSourceDiffViewer.tsx` / i18n）**：`zh.json` 将 `localDiff`/`mergeReview` 的 `Unified`/`Split` 统一为「合并」/「并排」，`detail.showAside`/`hideAside` 改为「显示信息」/「隐藏信息」；`SkillDetailPanel` 维护默认 `split` 的 `diffLayout`，在 `diff`/`workspace_diff` 时把合并/并排分段切换与带文字属性栏按钮放到 `SegmentedTabs` 同行右侧；`SkillSourceDiffViewer` 接收可选受控 `layout` 与 `onEditFile`，受控时不再渲染独立第二行工具栏（仅保留截断/折叠提示），并透传当前本地/上游来源列头；`workspace_diff` 透传 `layout` 与 Agent 副本/中央库列头。
+  4. **来源差异一键编辑直达（`SkillSourceDiffViewer.tsx` / `SkillDetailPanel.tsx`）**：文本且未删除的文件卡片头右侧提供 `Pencil` + 文字「编辑」按钮，点击经 `onEditFile` 打开 `SkillEditorWorkbench`；非全展开文件头改为外层 `div`，左侧折叠触发区为 `<button aria-expanded>`、右侧编辑按钮独立，避免非法按钮嵌套。
+  5. **测试与文档**：更新 `SkillSourceDiffViewer.test.tsx`（受控布局隐藏本地工具条、Split 列头、独立编辑按钮与无嵌套）与 `SkillDetailPanel.test.tsx`（顶栏合并/并排切换、带文字属性栏按钮、workspace_diff 列头透传、来源 Diff 编辑直达工作台）；同步 `codewiki/modules.md`。
+- **影响文件**：`src/index.css`、`src/components/{DocumentDiffViewer,SkillLocalDiffEditor,SkillSourceDiffViewer,SkillDetailPanel}.tsx`、`src/components/{SkillSourceDiffViewer,SkillDetailPanel}.test.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,fork-decisions}.md`。
