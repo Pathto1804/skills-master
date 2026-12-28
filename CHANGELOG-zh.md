@@ -7,6 +7,25 @@
 
 > `0.1.0` 之前的版本属于上游 [Skills Manager](https://github.com/xingkongliang/skills-manager) 项目（基于 [`v1.45.0`](https://github.com/xingkongliang/skills-manager/blob/v1.45.0/CHANGELOG-zh.md) 分叉）。
 
+## [0.1.3] - 2026-12-28
+
+### 发布概览
+- 重大功能与上游对齐版本：落地本地技能基线快照、应用内 CodeMirror 6 编辑与统一 Diff / 三方 Merge Review 工作台，并选择性跟进上游 Skills Manager `v1.46.0`–`v1.51.0` 的 P0/P1/P2 能力（SQLite `v10` `skill_notes`、3 个新 Agent、共享目录展示、历史 Git 仓库、装完即添加 Agent、`⌘K` 搜 Agent/备份页、`AgentDots`、单行 `FilterMenu`、`HeldBackDialog` 以及 `PresetBar`/`PresetMenu` 升级）。
+
+### 用户可见更新
+- **本地编辑、基线快照与三方合并工作台** — 支持应用内 CodeMirror 6 编辑（源码/分屏切换不丢光标与撤销栈）、单滚动统一/并排 Diff 预览与来源差异一键编辑，并提供无缝三方 Merge Review 工作台；本地自定义技能在自动更新与批量更新中受保护，不再被静默覆盖。
+- **新 Agent 与解析兼容修复** — 新增 Freebuff CLI、CodeArts Doer、Rovo CLI 适配器（无默认项目目录不再误指项目根）；Cursor / `grok` 显示名更新为 Grok Build / Grok Build CLI；支持仅 CLI 安装的 Antigravity 检测；修复 `SKILL.md` frontmatter 值内含 `---` 截断与 UTF-8 BOM 解析失败；恢复 macOS 标题栏双击最大化并修复西里尔字母字距。
+- **Skill 本地备注** — 支持从卡片菜单、列表或详情页为技能添加单行本地备注（支持搜索，仅存本机数据库，不写入 `SKILL.md` 或 Git 备份）。
+- **共享目录与仓库新增提示** — Agent 页面展示额外读取的共享目录（含 OpenCode 读取 `~/.agents/skills`）并提供只读徽章与来源筛选，设置页卡片展示只读 `read_by` 提示；技能库提示已追踪 Git 仓库的新增技能（`new_in_repo`），并修复启动自动更新重复触发问题。
+- **安装与添加 Agent 提速** — 「Git 安装」页列出安装过的仓库胶囊，一键预览且绝不向输入框或标题泄露内嵌凭据；`BatchImportDialog` 改为满 4 项即显示搜索、未安装项置顶且防误重装全选。安装完成后提供「添加到 Agent」一键操作（排行榜已安装项提供 `+ Agent` 按钮），并记忆上次选中的 Agent。
+- **界面降噪与 Preset 防误触** — `⌘K`/`Ctrl+K` 命令面板支持搜索已启用 Agent 与备份页，侧边栏新增搜索按钮；工作区与项目页隐藏正常已托管 `in_sync` 胶囊，托管移除图标区分改为 `Unlink`。卡片改用 `AgentDots` + `+` 弹窗切换 Agent；技能库将 Channel/Source 收拢为 `FilterMenu`（保留独立 `PresetPicker` 与 `customizedOnly`），支持运行期筛选记忆、新增 `updatesOnly` 与 `HeldBackDialog` 汇总被拦更新，描述改为两行。`PresetBar` 改为逻辑计数与点击展开菜单防误触，总览页收拢为轻量 `PresetMenu`。手动备份现会为自动备份已推送的 `HEAD` 补打版本标签。
+
+### 开发者与治理更新
+- 选择性同步上游 Skills Manager `v1.46.0`–`v1.51.0`（`#14`–`#20`）；暂缓 `@tauri-apps/cli ^2.13.1`（`#748`）与 Linux AppImage `open = "5"`（`#750`）。
+- **SQLite Schema `v9 → v10`**：新增 `skill_notes` 表（无外键以跨越 reindex/restore 保留记录），保持与上游 `v1.46+` 兼容（`legacy_migration.rs` 校验 `user_version <= LATEST_VERSION`）。
+- **CLI 变更（`skills-master-cli`）**：`list`/`show`/`status` 对多 Skill bundle 暴露 `children` 并在 `--query` 中匹配；新增 `skills note <skill> [text] [--dry-run]` 并在 `skills show` 输出 `note`；`skills check` 新增 `new_in_repo`、`agents list` 新增 `also_reads`/`read_by`；修正 `--help` 中 `deployed_to` 契约描述；`BatchUpdateSkillsResult.held_back` 升级为 `held_back_ids` 并保留 `skipped_customized`。
+- **CI 与治理**：提速 PR CI 与 Release 工作流（`#14`），新增每周定时 macOS 兼容性巡检（`#15`）；同步记录 `[Fork-018]`–`[Fork-032]` 至 `codewiki/fork-decisions.md`。
+
 ## [0.1.2] - 2026-12-17
 
 ### 发布概览
