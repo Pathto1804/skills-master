@@ -1344,7 +1344,7 @@ export function ProjectDetail() {
                   key={skillKey}
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
-                    agentsSkillKey === skillKey && "z-30",
+                    agentsSkillKey === skillKey ? "z-30" : "overflow-hidden",
                     isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
                   )}
                   onClick={() =>
@@ -1427,6 +1427,7 @@ export function ProjectDetail() {
                           limit={4}
                           size="sm"
                           onToggle={(agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)}
+                          covered={unsyncedRemoval !== null}
                           onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                           pendingKey={
                             togglingAgentTarget?.skillKey === skillKey
@@ -1579,6 +1580,7 @@ export function ProjectDetail() {
                         ? undefined
                         : (agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)
                     }
+                    covered={unsyncedRemoval !== null}
                     onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                     pendingKey={
                       togglingAgentTarget?.skillKey === skillKey

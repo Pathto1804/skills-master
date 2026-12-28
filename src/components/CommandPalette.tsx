@@ -127,7 +127,7 @@ export function CommandPalette({ open, onOpenChange }: Props) {
         id: `agent:${tool.key}`,
         kind: "agent",
         label: tool.display_name,
-        icon: <AgentIcon agentKey={tool.key} displayName={tool.display_name} className="h-5 w-5" />,
+        icon: <AgentIcon agentKey={tool.key} iconOverride={tool.icon} displayName={tool.display_name} className="h-5 w-5" />,
         run: () => {
           const base = tool.category === "lobster" ? "/lobster-workspace" : "/global-workspace";
           navigate(`${base}/${tool.key}`);
