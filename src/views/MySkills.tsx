@@ -41,7 +41,8 @@ import { BatchPresetDialog } from "../components/BatchPresetDialog";
 import { BatchSyncAgentDialog, type BatchSyncAgentMode } from "../components/BatchSyncAgentDialog";
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
-import { SyncDots } from "../components/SyncDots";
+import { AgentDots } from "../components/AgentDots";
+import { skillAgentDots } from "../lib/agentDots";
 import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
 import { SkillNoteEditor } from "../components/SkillNoteEditor";
@@ -149,6 +150,7 @@ export function MySkills() {
   const [gitRemoteConfig, setGitRemoteConfig] = useState("");
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
+  const [agentsSkillId, setAgentsSkillId] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState("");
   const [noteEditSkillId, setNoteEditSkillId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState("");
@@ -1409,7 +1411,7 @@ export function MySkills() {
                   key={row.rowKey}
                   className={cn(
                     "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
-                    (tagEditSkillId === skill.id || menuSkillId === skill.id) && "z-30",
+                    (tagEditSkillId === skill.id || menuSkillId === skill.id || agentsSkillId === skill.id) && "z-30",
                     isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
                   )}
                   onClick={() =>
@@ -1567,16 +1569,16 @@ export function MySkills() {
                         </div>
                       )}
                     </div>
-                    <SyncDots
+                    <AgentDots
                       className="shrink-0"
-                      skill={skill}
-                      tools={tools}
+                      agents={skillAgentDots(skill, tools)}
                       limit={6}
                       onToggle={
                         isMultiSelect
                           ? undefined
                           : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
                       }
+                      onOpenChange={(open) => setAgentsSkillId(open ? skill.id : null)}
                       pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
                     />
                   </div>
@@ -1589,7 +1591,7 @@ export function MySkills() {
                 key={row.rowKey}
                 className={cn(
                   "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
-                  menuSkillId === skill.id && "z-30",
+                  (menuSkillId === skill.id || agentsSkillId === skill.id) && "z-30",
                   isMultiSelect && selectedIds.has(skill.id) && "ring-1 ring-accent border-accent/40"
                 )}
                 onClick={() =>
@@ -1702,9 +1704,8 @@ export function MySkills() {
                       {badge.label}
                     </span>
                   )}
-                  <SyncDots
-                    skill={skill}
-                    tools={tools}
+                  <AgentDots
+                    agents={skillAgentDots(skill, tools)}
                     limit={6}
                     size="sm"
                     onToggle={
@@ -1712,6 +1713,7 @@ export function MySkills() {
                         ? undefined
                         : (tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)
                     }
+                    onOpenChange={(open) => setAgentsSkillId(open ? skill.id : null)}
                     pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
                   />
                   <span className="inline-flex items-center gap-1 text-[13px] text-muted">

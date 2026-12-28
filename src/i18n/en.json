@@ -280,8 +280,6 @@
     "unsyncNothingToDo": "This skill is not synced to any agent yet",
     "syncCompleted": "{{name}} synced to {{count}} agents",
     "unsyncCompleted": "{{name}} unsynced from {{count}} agents",
-    "targetClickInstall": "Click to install",
-    "targetClickUninstall": "Click to uninstall",
     "targetInstalled": "{{name}} installed to {{agent}}",
     "targetUninstalled": "{{name}} uninstalled from {{agent}}",
     "deployedStatus": "Deployed to at least one agent",
@@ -1102,7 +1100,12 @@
     "goToSettings": "Settings",
     "expandAll": "Show all",
     "collapse": "Collapse",
-    "expand": "Expand"
+    "expand": "Expand",
+    "agentUnavailable": "Unavailable"
+  },
+  "agentDots": {
+    "choose": "Choose agents",
+    "add": "Add"
   },
   "addFromLibrary": {
     "title": "Add from Library",
@@ -1300,8 +1303,6 @@
     "customAssignment": "{{assigned}} / {{total}} agents",
     "agentAdded": "\"{{name}}\" added to {{agent}}",
     "agentRemoved": "\"{{name}}\" removed from {{agent}}",
-    "agentClickAdd": "Click to add",
-    "agentClickRemove": "Click to remove",
     "agentAddRequiresCenter": "{{agent}} can only be added after this skill is synced to the Skills Center",
     "noSkillsToExport": "No skills available to add to this project",
     "import": "Add",

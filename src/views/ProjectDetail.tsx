@@ -38,7 +38,8 @@ import { AgentToggleSection, type AgentToggleItem } from "../components/AgentTog
 import { SegmentedTabs } from "../components/SegmentedTabs";
 import { DetailEmptyPaper, DetailPaper } from "../components/DetailPaper";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { ProjectAgentDots } from "../components/ProjectAgentDots";
+import { AgentDots } from "../components/AgentDots";
+import { projectAgentDots } from "../lib/agentDots";
 import { AgentIcon } from "../components/AgentIcon";
 import { PresetBar } from "../components/PresetBar";
 import { SkillMarkdown } from "../components/SkillMarkdown";
@@ -145,6 +146,7 @@ export function ProjectDetail() {
   const [batchUpdatingProject, setBatchUpdatingProject] = useState(false);
   const [togglingSkill, setTogglingSkill] = useState<string | null>(null);
   const [togglingAgentTarget, setTogglingAgentTarget] = useState<{ skillKey: string; agent: string } | null>(null);
+  const [agentsSkillKey, setAgentsSkillKey] = useState<string | null>(null);
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectSkillGroup | null>(null);
   const [unsyncedRemoval, setUnsyncedRemoval] = useState<{
@@ -1341,7 +1343,8 @@ export function ProjectDetail() {
                 <div
                   key={skillKey}
                   className={cn(
-                    "app-panel group relative flex h-full cursor-pointer flex-col overflow-hidden shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    agentsSkillKey === skillKey && "z-30",
                     isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
                   )}
                   onClick={() =>
@@ -1419,12 +1422,12 @@ export function ProjectDetail() {
                     </div>
                     {!isMultiSelect && (
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <ProjectAgentDots
-                          assignedAgents={assignedAgents}
-                          targets={exportTargets}
+                        <AgentDots
+                          agents={projectAgentDots(assignedAgents, exportTargets)}
                           limit={4}
                           size="sm"
                           onToggle={(agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)}
+                          onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                           pendingKey={
                             togglingAgentTarget?.skillKey === skillKey
                               ? togglingAgentTarget.agent
@@ -1496,7 +1499,8 @@ export function ProjectDetail() {
               <div
                 key={skillKey}
                 className={cn(
-                  "app-panel group flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  agentsSkillKey === skillKey && "z-30",
                   isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
                 )}
                 onClick={() =>
@@ -1566,9 +1570,8 @@ export function ProjectDetail() {
                       {skill.files.length}
                     </span>
                   )}
-                  <ProjectAgentDots
-                    assignedAgents={assignedAgents}
-                    targets={exportTargets}
+                  <AgentDots
+                    agents={projectAgentDots(assignedAgents, exportTargets)}
                     limit={4}
                     size="sm"
                     onToggle={
@@ -1576,6 +1579,7 @@ export function ProjectDetail() {
                         ? undefined
                         : (agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)
                     }
+                    onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                     pendingKey={
                       togglingAgentTarget?.skillKey === skillKey
                         ? togglingAgentTarget.agent

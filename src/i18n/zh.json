@@ -280,8 +280,6 @@
     "unsyncNothingToDo": "这个 Skill 当前没有已同步的 Agent",
     "syncCompleted": "{{name}} 已同步到 {{count}} 个 Agent",
     "unsyncCompleted": "{{name}} 已从 {{count}} 个 Agent 取消同步",
-    "targetClickInstall": "点击安装",
-    "targetClickUninstall": "点击卸载",
     "targetInstalled": "已将 {{name}} 安装到 {{agent}}",
     "targetUninstalled": "已从 {{agent}} 卸载 {{name}}",
     "deployedStatus": "已部署到至少一个 Agent",
@@ -1102,7 +1100,12 @@
     "goToSettings": "设置",
     "expandAll": "展开全部",
     "collapse": "收起",
-    "expand": "展开"
+    "expand": "展开",
+    "agentUnavailable": "不可用"
+  },
+  "agentDots": {
+    "choose": "选择 Agent",
+    "add": "添加"
   },
   "addFromLibrary": {
     "title": "从技能库添加",
@@ -1300,8 +1303,6 @@
     "customAssignment": "{{assigned}} / {{total}} Agents",
     "agentAdded": "已将“{{name}}”同步到 {{agent}}",
     "agentRemoved": "已从 {{agent}} 移除“{{name}}”",
-    "agentClickAdd": "点击添加",
-    "agentClickRemove": "点击移除",
     "agentAddRequiresCenter": "要添加到 {{agent}}，请先将该 Skill 同步到 Skills Center",
     "noSkillsToExport": "中央仓库中没有可添加到项目的 Skill",
     "import": "添加",
