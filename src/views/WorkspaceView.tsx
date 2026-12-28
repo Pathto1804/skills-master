@@ -30,6 +30,7 @@ import { useSkillViewMode } from "../hooks/useSkillViewMode";
 import { useSkillDetailActions } from "../hooks/useSkillDetailActions";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PresetBar } from "../components/PresetBar";
+import { PresetMenu } from "../components/PresetMenu";
 import { AgentIcon } from "../components/AgentIcon";
 import { DetailSheet } from "../components/DetailSheet";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
@@ -946,19 +947,18 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
                 <span className="app-badge">{installedTools.length}</span>
               </h1>
             </div>
+            {presets.length > 0 && (
+              <PresetMenu
+                presets={presets}
+                managedSkills={managedSkills}
+                agentKeys={presetBarAgentKeys}
+                existsInWorkspace={existsInGlobal}
+                onAddSkill={handlePresetAdd}
+                onRemoveSkill={handlePresetRemove}
+                onComplete={handlePresetComplete}
+              />
+            )}
           </div>
-
-          {presets.length > 0 && (
-            <PresetBar
-              presets={presets}
-              managedSkills={managedSkills}
-              agentKeys={presetBarAgentKeys}
-              existsInWorkspace={existsInGlobal}
-              onAddSkill={handlePresetAdd}
-              onRemoveSkill={handlePresetRemove}
-              onComplete={handlePresetComplete}
-            />
-          )}
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

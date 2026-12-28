@@ -1392,7 +1392,17 @@
   "presetBar": {
     "shiftClickHint": "{{name}} · Shift+click to toggle",
     "skillCount": "{{count}} skills",
-    "deactivateConfirm": "Remove all {{count}} installed skills from \"{{name}}\"?"
+    "deactivateConfirm": "Remove all {{count}} installed skills from \"{{name}}\"?",
+    "menu": "Presets",
+    "add": "Add preset",
+    "addRemaining": "Add remaining",
+    "remove": "Remove preset",
+    "statusActive": "All {{total}} skills added",
+    "statusActiveMany": "All {{total}} skills added across {{agents}} agents",
+    "statusPartial": "{{installed}} of {{total}} skills added",
+    "statusPartialMany": "{{installed}} of {{total}} skills added across {{agents}} agents",
+    "statusInactive": "{{total}} skills not added",
+    "statusInactiveMany": "{{total}} skills not added to {{agents}} agents"
   },
   "lobsterWorkspace": {
     "title": "Lobster Agents",

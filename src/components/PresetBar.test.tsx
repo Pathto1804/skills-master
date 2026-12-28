@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PresetBar, type PresetBarProps } from "./PresetBar";
+import { PresetMenu } from "./PresetMenu";
 import type { ManagedSkill, Preset } from "../lib/tauri";
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }));
@@ -56,17 +57,28 @@ async function render() {
   await act(async () => root.render(<PresetBar {...props} />));
 }
 
-async function clickPreset() {
-  const button = container.querySelector<HTMLButtonElement>('[title="Frontend"]');
+async function openPill(name = "Frontend") {
+  const button = container.querySelector<HTMLButtonElement>(`[title="${name}"]`);
   expect(button).not.toBeNull();
   await act(async () => button!.click());
 }
 
-describe("PresetBar baseline behavior", () => {
-  it("adds every missing skill for each requested agent", async () => {
+async function clickMenuItem(label: string) {
+  const btn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === label
+  );
+  expect(btn).toBeDefined();
+  await act(async () => btn!.click());
+}
+
+describe("PresetBar popover actions and logical counts", () => {
+  it("opens a menu instead of mutating on pill click, then adds every missing skill", async () => {
     props.agentKeys = ["codex", "claude_code"];
     await render();
-    await clickPreset();
+    await openPill();
+    expect(props.onAddSkill).not.toHaveBeenCalled();
+    expect(props.onRemoveSkill).not.toHaveBeenCalled();
+    await clickMenuItem("presetBar.add");
     expect(props.onAddSkill).toHaveBeenCalledTimes(4);
     for (const skill of skills) {
       for (const agent of props.agentKeys) expect(props.onAddSkill).toHaveBeenCalledWith(skill, agent);
@@ -75,35 +87,26 @@ describe("PresetBar baseline behavior", () => {
     expect(props.onComplete).toHaveBeenCalledOnce();
   });
 
-  it("adds only the missing pairs of a partial preset", async () => {
+  it("counts logical skills by default across multiple agents and adds remaining pairs", async () => {
     props.agentKeys = ["codex", "claude_code"];
-    props.existsInWorkspace = (skill, agent) => skill.id === "design" && agent === "codex";
-    await render();
-    expect(container.textContent).toContain("1/4");
-    await clickPreset();
-    expect(props.onAddSkill).toHaveBeenCalledTimes(3);
-    expect(props.onAddSkill).not.toHaveBeenCalledWith(skills[0], "codex");
-    expect(props.onRemoveSkill).not.toHaveBeenCalled();
-  });
-
-  it("removes each installed pair of a fully active preset", async () => {
-    props.agentKeys = ["codex", "claude_code"];
-    props.existsInWorkspace = () => true;
-    await render();
-    await clickPreset();
-    expect(props.onRemoveSkill).toHaveBeenCalledTimes(4);
-    expect(props.onAddSkill).not.toHaveBeenCalled();
-    expect(props.onComplete).toHaveBeenCalledOnce();
-  });
-
-  it("counts fully deployed logical skills across multiple agents", async () => {
-    props.agentKeys = ["codex", "claude_code"];
-    props.statusMode = "logical-skill";
     props.existsInWorkspace = (skill, agent) => skill.id === "design" || agent === "codex";
     await render();
     expect(container.textContent).toContain("1/2");
-    await clickPreset();
+    await openPill();
+    await clickMenuItem("presetBar.addRemaining");
     expect(props.onAddSkill).toHaveBeenCalledExactlyOnceWith(skills[1], "claude_code");
+    expect(props.onRemoveSkill).not.toHaveBeenCalled();
+  });
+
+  it("supports explicit removal from an active preset menu", async () => {
+    props.agentKeys = ["codex", "claude_code"];
+    props.existsInWorkspace = () => true;
+    await render();
+    await openPill();
+    await clickMenuItem("presetBar.remove");
+    expect(props.onRemoveSkill).toHaveBeenCalledTimes(4);
+    expect(props.onAddSkill).not.toHaveBeenCalled();
+    expect(props.onComplete).toHaveBeenCalledOnce();
   });
 
   it.each(["skills", "agents"])("hides presets with no %s", async (empty) => {
@@ -116,7 +119,8 @@ describe("PresetBar baseline behavior", () => {
   it("reports a failed addition, continues other pairs and refreshes", async () => {
     vi.mocked(props.onAddSkill).mockRejectedValueOnce(new Error("Target is not managed"));
     await render();
-    await clickPreset();
+    await openPill();
+    await clickMenuItem("presetBar.add");
     expect(props.onAddSkill).toHaveBeenCalledTimes(2);
     expect(messages.error).toHaveBeenCalledWith(expect.stringContaining("Target is not managed"));
     expect(props.onComplete).toHaveBeenCalledOnce();
@@ -127,7 +131,8 @@ describe("PresetBar baseline behavior", () => {
     let finish!: () => void;
     vi.mocked(props.onAddSkill).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
     await render();
-    await clickPreset();
+    await openPill();
+    await clickMenuItem("presetBar.add");
     expect(container.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
     await act(async () => finish());
     expect(props.onComplete).toHaveBeenCalledOnce();
@@ -148,9 +153,8 @@ describe("PresetBar baseline behavior", () => {
     props.existsInWorkspace = () => true;
     await render();
 
-    const btnA = container.querySelector<HTMLButtonElement>('[title="Preset A"]');
-    expect(btnA).not.toBeNull();
-    await act(async () => btnA!.click());
+    await openPill("Preset A");
+    await clickMenuItem("presetBar.remove");
 
     expect(props.onRemoveSkill).toHaveBeenCalledTimes(1);
     expect(props.onRemoveSkill).toHaveBeenCalledWith(sharedSkills[0], "codex");
@@ -159,5 +163,18 @@ describe("PresetBar baseline behavior", () => {
     );
     expect(messages.success).toHaveBeenCalledWith(expect.stringContaining("tdd"));
     expect(messages.success).toHaveBeenCalledWith(expect.stringContaining("Preset B"));
+  });
+});
+
+describe("PresetMenu", () => {
+  it("opens from the compact header button and adds a preset", async () => {
+    await act(async () => root.render(<PresetMenu {...props} />));
+    const trigger = container.querySelector<HTMLButtonElement>("button")!;
+    expect(trigger.textContent).toContain("presetBar.menu");
+    await act(async () => trigger.click());
+    const addBtn = container.querySelector<HTMLButtonElement>('[aria-label="presetBar.add"]')!;
+    await act(async () => addBtn.click());
+    expect(props.onAddSkill).toHaveBeenCalledTimes(2);
+    expect(props.onComplete).toHaveBeenCalledOnce();
   });
 });

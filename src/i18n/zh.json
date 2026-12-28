@@ -1392,7 +1392,17 @@
   "presetBar": {
     "shiftClickHint": "{{name}} · Shift+点击直接切换",
     "skillCount": "{{count}} 个 Skills",
-    "deactivateConfirm": "从 \"{{name}}\" 中移除全部 {{count}} 个已安装 Skills？"
+    "deactivateConfirm": "从 \"{{name}}\" 中移除全部 {{count}} 个已安装 Skills？",
+    "menu": "Presets",
+    "add": "添加 Preset",
+    "addRemaining": "添加剩余技能",
+    "remove": "移除 Preset",
+    "statusActive": "全部 {{total}} 个技能已添加",
+    "statusActiveMany": "全部 {{total}} 个技能已添加到 {{agents}} 个 Agent",
+    "statusPartial": "已添加 {{installed}}/{{total}} 个技能",
+    "statusPartialMany": "已向 {{agents}} 个 Agent 添加 {{installed}}/{{total}} 个技能",
+    "statusInactive": "{{total}} 个技能尚未添加",
+    "statusInactiveMany": "{{total}} 个技能尚未添加到 {{agents}} 个 Agent"
   },
   "lobsterWorkspace": {
     "title": "龙虾 Agent",
