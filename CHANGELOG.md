@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > Releases prior to `0.1.0` belong to the upstream [Skills Manager](https://github.com/xingkongliang/skills-manager) project (forked at [`v1.45.0`](https://github.com/xingkongliang/skills-manager/blob/v1.45.0/CHANGELOG.md)).
 
+## [0.1.3] - 2026-12-28
+
+### Release Overview
+- Major feature and upstream-alignment release introducing local skill baseline snapshots, in-app CodeMirror 6 editing with a unified diff & three-way Merge Review workbench, plus selective P0/P1/P2 follow-ups from upstream Skills Manager `v1.46.0`–`v1.51.0` (SQLite `v10` `skill_notes`, 3 new agents, shared folders, known git repos, one-click add-to-agents, command palette agent/backup search, `AgentDots`, consolidated `FilterMenu`, `HeldBackDialog`, and `PresetBar`/`PresetMenu` refinements).
+
+### User-facing
+- **Local editing, baselines & three-way merge workbench** — Edit skill files directly in-app with CodeMirror 6 (keeping cursor/undo across source and split preview), inspect baseline diffs and source diffs with a single-scroll unified/split viewer and one-click Edit, and resolve upstream conflicts via the seamless three-way Merge Review workbench while local customizations are protected from silent overwrites.
+- **New agents & frontmatter compatibility** — Added Freebuff CLI, CodeArts Doer, and Rovo CLI adapters (with no-default-project-dir safety); renamed Cursor / `grok` display names to Grok Build / Grok Build CLI; added CLI-only Antigravity detection; fixed `SKILL.md` frontmatter parsing for `---` inside values and UTF-8 BOM files; restored macOS title bar double-click maximize and Cyrillic font spacing.
+- **Local skill notes** — Add one-line local notes on library skills from the card menu, list view, or detail panel (searchable, stored only in the local database, never written to `SKILL.md` or Git backup).
+- **Shared folders & new skills in tracked repos** — Agent pages show extra shared folders read by each agent (including OpenCode reading `~/.agents/skills`) with read-only badges and source filtering, plus read-only `read_by` hints on Settings cards. Library surfaces newly added skills in tracked Git repositories (`new_in_repo`) and deduplicates startup update checks.
+- **Faster install & add-to-agents flow** — The Git Install tab lists previously installed repositories for quick re-preview without exposing embedded credentials in inputs or titles; `BatchImportDialog` shows search from 4 items, sorts uninstalled first, and keeps Select All safe. Installing a skill now offers a one-click "Add to Agents" toast action (and `+ Agent` pill on installed marketplace cards) remembering your last selected agents.
+- **Cleaner UI & safer presets** — `⌘K`/`Ctrl+K` Command Palette now searches enabled agents and the Backup page with a sidebar search button; Workspace and Project pages quiet normal `in_sync` badges and use `Unlink` for managed removal. Cards show deployed agents via `AgentDots` with a `+` popover toggle; Library consolidates Channel/Source into `FilterMenu` (keeping standalone `PresetPicker` and `customizedOnly`), remembers session filters, adds `updatesOnly` and `HeldBackDialog` for held-back batch updates, and shows two-line descriptions. `PresetBar` switches to logical counts with explicit popover menus, and the All-Agents overview uses `PresetMenu`. Manual backups now tag an already-pushed `HEAD` so they appear in history.
+
+### Developer & Governance
+- Selectively synced upstream Skills Manager `v1.46.0`–`v1.51.0` (`#14`–`#20`); deferred `@tauri-apps/cli ^2.13.1` (`#748`) and Linux AppImage `open = "5"` (`#750`).
+- **SQLite Schema `v9 → v10`**: Added `skill_notes` table (no foreign key so notes survive reindex/restore) to match upstream `v1.46+` compatibility (`legacy_migration.rs` checks `user_version <= LATEST_VERSION`).
+- **CLI changes (`skills-master-cli`)**: Exposed `children` on multi-skill bundles (`list`/`show`/`status`) and matched them in `--query`; added `skills note <skill> [text] [--dry-run]` and `note` in `skills show`; added `new_in_repo` to `skills check` and `also_reads`/`read_by` to `agents list`; clarified `deployed_to` contract in `--help`; upgraded `BatchUpdateSkillsResult.held_back` to `held_back_ids` while keeping `skipped_customized`.
+- **CI & Governance**: Sped up PR CI and Release workflows (`#14`) and added a weekly scheduled macOS compatibility sweep (`#15`); recorded `[Fork-018]`–`[Fork-032]` in `codewiki/fork-decisions.md`.
+
 ## [0.1.2] - 2026-12-17
 
 ### Release Overview
