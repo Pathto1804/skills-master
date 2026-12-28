@@ -21,6 +21,11 @@ export function previewSelections(
     .sort((a, b) => Number(b.selected) - Number(a.selected));
 }
 
+/** Strip embedded `user[:pass]@` credentials from scheme-based Git URLs before displaying them in UI. */
+export function stripGitCredentials(url: string): string {
+  return url.replace(/^((?:https?|ssh|git):\/\/)[^@/\s]+@/, "$1");
+}
+
 /** A repository some skills in the library came from. */
 export interface InstalledRepo {
   label: string;

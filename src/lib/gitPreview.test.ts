@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { GitSkillPreview, ManagedSkill } from "./tauri";
-import { installedRepos, previewSelections } from "./gitPreview";
+import { installedRepos, previewSelections, stripGitCredentials } from "./gitPreview";
 
 const skill = (rel_path: string): GitSkillPreview => ({
   rel_path,
@@ -72,4 +72,14 @@ it("keeps GitHub branch URLs and skips non-GitHub branch repos that cannot encod
     "https://github.com/o/r/tree/dev"
   );
   expect(installedRepos([from("https://gitlab.com/o/r.git", "a", "dev")])).toEqual([]);
+});
+
+it("strips embedded credentials from scheme-based Git URLs", () => {
+  expect(stripGitCredentials("https://me:secret@git.example.com/o/private.git")).toBe(
+    "https://git.example.com/o/private.git"
+  );
+  expect(stripGitCredentials("https://token@github.com/o/r.git")).toBe(
+    "https://github.com/o/r.git"
+  );
+  expect(stripGitCredentials("git@github.com:o/r.git")).toBe("git@github.com:o/r.git");
 });

@@ -718,7 +718,6 @@
       "installing": "正在安装 {{name}}...",
       "syncing": "正在同步到工具...",
       "success": "{{name}} 安装成功",
-      "successMany": "已安装 {{count}} 个 Skill",
       "done": "完成",
       "cancelled": "安装已取消",
       "timeout": "安装超时 — 请检查网络连接",

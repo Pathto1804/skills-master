@@ -718,7 +718,6 @@
       "installing": "Installing {{name}}...",
       "syncing": "Syncing to tools...",
       "success": "{{name}} installed successfully",
-      "successMany": "{{count}} skills installed",
       "done": "Done",
       "cancelled": "Installation cancelled",
       "timeout": "Installation timed out — check your network",

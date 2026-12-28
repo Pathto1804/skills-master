@@ -44,7 +44,7 @@ import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
 import { getErrorMessage, getErrorKind } from "../lib/error";
-import { installedRepos } from "../lib/gitPreview";
+import { installedRepos, stripGitCredentials } from "../lib/gitPreview";
 
 const MARKET_PAGE_SIZE = 24;
 const MARKET_SEARCH_STEP = 60;
@@ -118,21 +118,6 @@ export function InstallSkills() {
     setSourceSearch("");
     setSourceFocusedIndex(-1);
   }, []);
-
-  const managedSkillsRef = useRef(managedSkills);
-  managedSkillsRef.current = managedSkills;
-
-  const goToSkill = useCallback((skillName: string) => {
-    // Use ref to get the latest managedSkills after refresh
-    const skills = managedSkillsRef.current;
-    const skill = skills.find(
-      (s) => s.name === skillName || s.source_ref === skillName
-    );
-    if (skill) {
-      openSkillDetailById(skill.id);
-    }
-    navigate("/my-skills");
-  }, [navigate, openSkillDetailById]);
 
   const pruneMarketSearchCache = useCallback(() => {
     const now = Date.now();
@@ -345,6 +330,7 @@ export function InstallSkills() {
     warnRejected(results, "post-install refresh");
     toast.success(t("install.toast.success", { name: installed.name }), {
       id: toastId,
+      duration: 10_000,
       action: {
         label: t("install.addToAgents.action"),
         onClick: () => setSkillsToDeploy([installed.skill_id]),
@@ -434,13 +420,17 @@ export function InstallSkills() {
       await Promise.all([refreshPresets(), refreshManagedSkills()]);
       toast.success(t("install.toast.success", { name: displayName }), {
         id: toastId,
+        duration: 10_000,
         action: {
           label: t("install.addToAgents.action"),
           onClick: () => setSkillsToDeploy([installedId]),
         },
         cancel: {
           label: t("install.toast.view"),
-          onClick: () => goToSkill(displayName),
+          onClick: () => {
+            openSkillDetailById(installedId);
+            navigate("/my-skills");
+          },
         },
       });
     } catch (error: unknown) {
@@ -561,6 +551,7 @@ export function InstallSkills() {
       message,
       offerAddToAgents
         ? {
+            duration: 10_000,
             action: {
               label: t("install.addToAgents.action"),
               onClick: () => setSkillsToDeploy(summary.installed_skill_ids),
@@ -1603,7 +1594,6 @@ export function InstallSkills() {
                         key={repo.url}
                         type="button"
                         onClick={() => {
-                          setGitUrl(repo.url);
                           void previewRepo(repo.url);
                         }}
                         disabled={gitLoading}
@@ -1625,7 +1615,7 @@ export function InstallSkills() {
       {(() => {
         const activeMode = gitPreview ? "git" : localBatchPreview ? "local" : null;
         const sourceRef = gitPreview
-          ? (gitPreviewRepoUrl ?? gitUrl.trim())
+          ? stripGitCredentials(gitPreviewRepoUrl ?? gitUrl.trim())
           : (localBatchPreview?.folder_path ?? "");
         const suggestion = activeMode
           ? suggestSourceLabelAndTags(activeMode, sourceRef)
