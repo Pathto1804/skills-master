@@ -441,5 +441,18 @@
      - `install_from_skillssh` 返回 `Result<String, AppError>`（已安装技能 ID）；`confirm_git_install` / `confirm_local_batch_import` 维持返回 `BatchInstallSummary`（已含 `installed_skill_ids` 与 `deployed_count`）。
      - 新增 `src/lib/lastAgents.ts`（独立键名 `skills-master.lastAgents` 满足 `[Fork-004]` 共存隔离）与 `src/lib/deployMissing.ts`；`AppContext` 新增 `skillsToDeploy` 状态。
      - `BatchSyncAgentDialog` 保留默认双模式，新增可选 `initialAgents`、`deployOnly`、`title`、`description`、`applyLabel`；新增 `DeployInstalledDialog` 并挂载于 `App.tsx`。
-     - `InstallSkills` 在市场安装、单本地/压缩包安装及 `deployed_count === 0` 的批量导入成功 Toast 中提供「添加到 Agent」主按钮；市场卡片已安装项改为可点击 `+ Agent` 按钮。文案统一归入 `install.addToAgents.*` 与 `install.toast.successMany`。
+     - `InstallSkills` 在市场安装、单本地/压缩包安装及 `deployed_count === 0` 的批量导入成功 Toast 中提供「添加到 Agent」主按钮；市场卡片已安装项改为可点击 `+ Agent` 按钮。文案统一归入 `install.addToAgents.*`。
 - **影响文件**：`src-tauri/src/commands/skills.rs`、`src/lib/{tauri,gitPreview,lastAgents,deployMissing}.ts`、`src/lib/gitPreview.test.ts`、`src/context/AppContext.tsx`、`src/App.tsx`、`src/components/{BatchImportDialog,BatchSyncAgentDialog,DeployInstalledDialog}.tsx`、`src/components/{BatchImportDialog,DeployInstalledDialog}.test.tsx`、`src/views/{InstallSkills,InstallSkills.test}.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-029] 2026-12-28 — 跟进上游 P2（Batch 1–3）：手动备份补打标签、命令面板与工作区降噪、卡片 Agent 点阵弹窗切换
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支）
+- **背景**：继续吸收上游 `v1.50.0–v1.51.0` 中修复备份历史缺失与提升日常导航/部署操作效率的三批改动。
+- **决策**：
+  1. **Batch 1 — 手动备份强制补打快照 tag（上游 `ae9670b`, `#758`）**：
+     - 保留 Fork 统一系统 git 引擎、`ProxyConfig` 与 `RepoLock`。
+     - `core/git_backup.rs` 新增 `delete_snapshot_tag_unlocked(skills_dir, tag)`；`commands/git_backup.rs` 在 `run_sync_blocking` 中引入 `only_tag = !needs_push && status.upstream_health == "healthy" && status.current_snapshot_tag.is_none()`，推送成功后再写入 `snapshot_tag = Some(tag)`，失败且 `only_tag` 时删除本地未推送 tag 防止下次同步误跳过。
+     - 同步移植上游 3 个单测（并发竞态重试测试以 `#[cfg(unix)]` 保护）。
+- **影响文件（随批次持续追加）**：`src-tauri/src/core/git_backup.rs`、`src-tauri/src/commands/git_backup.rs`、`codewiki/fork-decisions.md`。
