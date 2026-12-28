@@ -1,8 +1,8 @@
 # 核心数据模型与同步流程
 
-## 1. SQLite 核心表结构（`migrations.rs` `LATEST_VERSION = 9`）
+## 1. SQLite 核心表结构（`migrations.rs` `LATEST_VERSION = 10`）
 
-> **共用版本边界（`[Fork-009]`）**：SQLite `LATEST_VERSION`（`9`）、`sync_metadata.rs` 的 `SCHEMA_VERSION` / `APP_MIN_VERSION`（`"2.0.0"`）与 `merge/protocol.rs` 的 `MERGE_PROTOCOL_VERSION`（`2`）均与上游共享同一编号体系；Fork 不独立递增，亦不得将 `app_min_version` 与 Fork `0.x` 应用版本号直接比较。
+> **共用版本边界（`[Fork-009]`）**：SQLite `LATEST_VERSION`（`10`，随上游 `v1.46.0` 同步 `skill_notes` 表）、`sync_metadata.rs` 的 `SCHEMA_VERSION` / `APP_MIN_VERSION`（`"2.0.0"`）与 `merge/protocol.rs` 的 `MERGE_PROTOCOL_VERSION`（`2`）均与上游共享同一编号体系；Fork 不独立递增，亦不得将 `app_min_version` 与 Fork `0.x` 应用版本号直接比较。
 
 - `skills`：中央仓库技能主表（`id`、`name`、`source_type`、`source_ref`、`source_revision`、`remote_revision`、`central_path`、`content_hash`、`update_status` 等）。
 - `skill_targets`：全局 Agent 部署记录表（`(skill_id, tool)` 唯一，`target_path`、`mode`、`status`、`source_hash`）。

@@ -374,3 +374,17 @@
   4. **来源差异一键编辑直达（`SkillSourceDiffViewer.tsx` / `SkillDetailPanel.tsx`）**：文本且未删除的文件卡片头右侧提供 `Pencil` + 文字「编辑」按钮，点击经 `onEditFile` 打开 `SkillEditorWorkbench`；非全展开文件头改为外层 `div`，左侧折叠触发区为 `<button aria-expanded>`、右侧编辑按钮独立，避免非法按钮嵌套。
   5. **测试与文档**：更新 `SkillSourceDiffViewer.test.tsx`（受控布局隐藏本地工具条、Split 列头、独立编辑按钮与无嵌套）与 `SkillDetailPanel.test.tsx`（顶栏合并/并排切换、带文字属性栏按钮、workspace_diff 列头透传、来源 Diff 编辑直达工作台）；同步 `codewiki/modules.md`。
 - **影响文件**：`src/index.css`、`src/components/{DocumentDiffViewer,SkillLocalDiffEditor,SkillSourceDiffViewer,SkillDetailPanel}.tsx`、`src/components/{SkillSourceDiffViewer,SkillDetailPanel}.test.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-025] 2026-12-28 — 选择性跟进上游 v1.46.0–v1.50.0 P0 兼容性与基础修复
+
+- **状态**：`accepted`（`feat/upstream-p0-compat` 分支）
+- **背景**：上游 `xingkongliang/skills-manager` 已演进至 `v1.51.0`（60 commits，与 Fork 存在 64 个双向修改文件），直接全量 merge 冲突面大且与 Fork 已有的 Phase 1/2 合并引擎（`[Fork-020]`–`[Fork-022]`）及 CM6 编辑工作台（`[Fork-023]`–`[Fork-024]`）重叠。
+- **决策**：优先以低冲突 cherry-pick/patch 方式吸收 P0 兼容性与正确性修复，跳过与 Fork 定位冲突的 `README*` 改动：
+  1. **Frontmatter 行边界与 UTF-8 BOM（上游 `#791`）**：`skill_metadata.rs` 保留 Fork `validate_frontmatter` 语义，剥离 `\u{feff}` 并以独立 `---` 行结束；同步 `SkillMarkdown.tsx` 预览剥离规则。
+  2. **新 Agent 与检测修复（上游 `#726`/`#747`/`#753`/`#796`/`#789`）**：`ToolAdapter` 新增 `additional_detect_dirs` 支持仅 CLI 安装的 Antigravity 检测；Cursor/grok 显示名更新为 `Grok Build` / `Grok Build CLI`；新增 `Freebuff CLI`、`CodeArts Doer`、`Rovo CLI` 适配器（含 `freebuff.png` 图标与无默认项目目录的 `projects.rs` 护栏）。
+  3. **SQLite Schema 同步至 `v10`（上游 `#736`）**：`migrations.rs` 沿用上游 `LATEST_VERSION = 10` 并新增 `skill_notes` 表（无外键以跨越 reindex/restore 保留本地备注），避免与上游 `v1.46+` 共存时触发 `legacy_migration.rs` 版本超限拒绝；UI/CLI 备注读写留作后续增量批次。
+  4. **macOS 标题栏与字体间距（上游 `#800`/`#739`）**：`Layout.tsx` 改用 `data-tauri-drag-region` 并移除 `useDragWindow.ts`；`tailwind.config.js` 优化 macOS 西里尔字母字体回退顺序。
+  5. **未纳入本批项**：`@tauri-apps/cli 2.13.1`（`#748`）与 Linux `open = "5"`（`#750`）因涉及 lockfile / 17 文件跨平台改动，留待单独分支处理；`skills/manage-skills/SKILL.md` 保留 Fork `skills-master-cli` 命名。
+- **影响文件**：`src-tauri/src/core/{skill_metadata,tool_adapters,scanner,migrations}.rs`、`src-tauri/src/commands/projects.rs`、`src/components/{SkillMarkdown,Layout}.tsx`、`src/components/SkillMarkdown.test.tsx`、`src/hooks/useDragWindow.ts`（删除）、`src/lib/agentIcons.ts`、`public/agent-icons/freebuff.png`、`tailwind.config.js`、`skills/manage-skills/SKILL.md`、`AGENTS.md`、`codewiki/{data-and-sync-flows,fork-decisions}.md`。
