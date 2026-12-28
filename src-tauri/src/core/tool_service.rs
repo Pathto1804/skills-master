@@ -22,6 +22,11 @@ pub struct ToolInfo {
     /// Icon key for custom agents (see `CustomToolDef::icon`). `None` for
     /// built-in tools, which are keyed by `key` instead.
     pub icon: Option<String>,
+    /// Folders this agent reads besides `skills_dir`, such as the shared
+    /// `~/.agents/skills` (#696).
+    pub also_reads: Vec<String>,
+    /// Other installed agents, disabled ones included, that read `skills_dir`.
+    pub read_by: Vec<String>,
 }
 
 pub fn get_disabled_tools(store: &SkillStore) -> Vec<String> {
@@ -266,6 +271,32 @@ pub fn normalize_project_relative_skills_dir_input(path: &str) -> Result<Option<
     Ok(Some(trimmed.trim_matches('/').to_string()))
 }
 
+/// Returns the sorted keys of other installed adapters (disabled included) that
+/// read `adapter.skills_dir()`, either as their own directory or as an
+/// additional scan directory.
+fn compute_read_by(
+    installed_adapters: &[tool_adapters::ToolAdapter],
+    adapter: &tool_adapters::ToolAdapter,
+) -> Vec<String> {
+    let real = |dir: &std::path::Path| dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let own = real(&adapter.skills_dir());
+    let mut readers: Vec<String> = installed_adapters
+        .iter()
+        .filter(|other| other.key != adapter.key)
+        .filter(|other| {
+            real(&other.skills_dir()) == own
+                || other
+                    .additional_existing_scan_dirs()
+                    .into_iter()
+                    .any(|extra| real(&extra) == own)
+        })
+        .map(|other| other.key.clone())
+        .collect();
+    readers.sort();
+    readers.dedup();
+    readers
+}
+
 pub fn list_tool_info(store: &SkillStore) -> Vec<ToolInfo> {
     let disabled = disabled_tools_set(store);
     let project_overrides = get_custom_tool_project_paths(store);
@@ -273,30 +304,46 @@ pub fn list_tool_info(store: &SkillStore) -> Vec<ToolInfo> {
         .into_iter()
         .map(|ct| (ct.key, ct.icon))
         .collect();
-    let infos: Vec<ToolInfo> = tool_adapters::all_tool_adapters(store)
+    let adapters = tool_adapters::all_tool_adapters(store);
+    let installed_adapters: Vec<tool_adapters::ToolAdapter> = adapters
+        .iter()
+        .filter(|adapter| adapter.is_installed())
+        .cloned()
+        .collect();
+    let infos: Vec<ToolInfo> = adapters
         .into_iter()
-        .map(|adapter| ToolInfo {
-            key: adapter.key.clone(),
-            display_name: adapter.display_name.clone(),
-            installed: adapter.is_installed(),
-            skills_dir: adapter.skills_dir().to_string_lossy().to_string(),
-            enabled: !disabled.contains(&adapter.key),
-            is_custom: adapter.is_custom,
-            has_path_override: adapter.has_path_override(),
-            project_relative_skills_dir: {
-                let project_dir = adapter.project_relative_skills_dir();
-                if project_dir.is_empty() {
-                    None
-                } else {
-                    Some(project_dir.to_string())
-                }
-            },
-            // Only built-in adapters have a default project path to reset back to;
-            // custom tools clear their path instead of resetting.
-            has_project_path_override: !adapter.is_custom
-                && project_overrides.contains_key(&adapter.key),
-            category: adapter.category,
-            icon: custom_icons.get(&adapter.key).cloned().flatten(),
+        .map(|adapter| {
+            let also_reads = adapter
+                .also_reads()
+                .iter()
+                .map(|dir| dir.to_string_lossy().to_string())
+                .collect();
+            let read_by = compute_read_by(&installed_adapters, &adapter);
+            ToolInfo {
+                key: adapter.key.clone(),
+                display_name: adapter.display_name.clone(),
+                installed: adapter.is_installed(),
+                skills_dir: adapter.skills_dir().to_string_lossy().to_string(),
+                enabled: !disabled.contains(&adapter.key),
+                is_custom: adapter.is_custom,
+                has_path_override: adapter.has_path_override(),
+                project_relative_skills_dir: {
+                    let project_dir = adapter.project_relative_skills_dir();
+                    if project_dir.is_empty() {
+                        None
+                    } else {
+                        Some(project_dir.to_string())
+                    }
+                },
+                // Only built-in adapters have a default project path to reset back to;
+                // custom tools clear their path instead of resetting.
+                has_project_path_override: !adapter.is_custom
+                    && project_overrides.contains_key(&adapter.key),
+                category: adapter.category,
+                icon: custom_icons.get(&adapter.key).cloned().flatten(),
+                also_reads,
+                read_by,
+            }
         })
         .collect();
 

@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => {
       has_path_override: false,
       project_relative_skills_dir: null,
       has_project_path_override: false,
+      also_reads: [],
+      read_by: [],
       category: "coding",
       icon: null,
     },

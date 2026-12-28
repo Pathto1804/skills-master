@@ -117,7 +117,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const entries = await Promise.all(
       activeTools.map(async (tool) => {
         try {
-          const skills = await api.getGlobalLocalSkills(tool.key);
+          const skills = await api.getGlobalLocalSkills(tool.key, true);
           return [tool.key, skills.length] as const;
         } catch {
           return [tool.key, null] as const;

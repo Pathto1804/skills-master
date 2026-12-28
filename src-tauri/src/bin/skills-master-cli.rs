@@ -61,6 +61,12 @@ struct ToolsArgs {
 
 #[derive(Subcommand, Debug)]
 enum ToolsCommand {
+    /// Every known agent: key, folder, whether it is installed and enabled.
+    ///
+    /// `key` is what --agent takes. `read_by` names the other installed agents
+    /// that read the same folder (read-only informational field). `also_reads`
+    /// lists the other existing folders this agent reads; nothing is deployed
+    /// into them.
     List,
     Enable {
         #[arg(required = true)]
