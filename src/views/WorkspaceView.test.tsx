@@ -256,3 +256,89 @@ describe("WorkspaceView detail sheet routing", () => {
     expect(api.importGlobalLocalSkillToCenter).toHaveBeenCalledWith("codex", "local-only");
   });
 });
+
+describe("WorkspaceView shared folders", () => {
+  it("renders shared skills read-only, filters by source, excludes them from multi-select, and ignores disabled/uninstalled owners", async () => {
+    const sharedDir = "/tmp/shared-agents";
+    const originalTools = [...mocks.tools];
+    const originalLocal = [...mocks.localSkills];
+    mocks.tools.splice(
+      0,
+      mocks.tools.length,
+      {
+        ...originalTools[0],
+        also_reads: [sharedDir],
+      },
+      {
+        ...originalTools[0],
+        key: "disabled_owner",
+        display_name: "Disabled Owner",
+        skills_dir: sharedDir,
+        enabled: false,
+        installed: true,
+      },
+      {
+        ...originalTools[0],
+        key: "uninstalled_owner",
+        display_name: "Uninstalled Owner",
+        skills_dir: sharedDir,
+        enabled: true,
+        installed: false,
+      }
+    );
+    mocks.localSkills.splice(0, mocks.localSkills.length, ...originalLocal, {
+      name: "Shared Tool",
+      dir_name: "shared-tool",
+      relative_path: "shared-tool",
+      path: `${sharedDir}/shared-tool`,
+      enabled: true,
+      agent: "codex",
+      agent_display_name: "Codex",
+      description: "From shared",
+      in_center: false,
+      center_skill_id: null,
+      sync_status: "project_only",
+      files: ["SKILL.md"],
+      tags: [],
+      shared_from: sharedDir,
+    });
+    try {
+      const node = mount(<WorkspaceView config={CODING_WORKSPACE_CONFIG} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Owner lookup ignores disabled & uninstalled agents, so card shows plain readOnly
+      expect(node.textContent).toContain("Shared Tool");
+      expect(node.textContent).toContain("globalWorkspace.localSkills.readOnly");
+      expect(node.textContent).not.toContain("Disabled Owner");
+      expect(node.textContent).not.toContain("Uninstalled Owner");
+
+      // Source filter hides shared skill when "Own" is chosen
+      const ownBtn = [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("globalWorkspace.localSkills.sourceOwn")
+      )!;
+      await act(async () => ownBtn.click());
+      expect(node.textContent).not.toContain("Shared Tool");
+      expect(node.textContent).toContain("Managed One");
+
+      // Back to All and verify multi-select excludes shared skill (only 2 own skills)
+      const allBtn = [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("globalWorkspace.localSkills.sourceAll")
+      )!;
+      await act(async () => allBtn.click());
+      const selectModeBtn = [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("globalWorkspace.selectMode")
+      )!;
+      await act(async () => selectModeBtn.click());
+      const selectAllBtn = [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("globalWorkspace.selectAll")
+      )!;
+      await act(async () => selectAllBtn.click());
+      expect(node.textContent).toContain('globalWorkspace.selectedCount{"count":2}');
+    } finally {
+      mocks.tools.splice(0, mocks.tools.length, ...originalTools);
+      mocks.localSkills.splice(0, mocks.localSkills.length, ...originalLocal);
+    }
+  });
+});

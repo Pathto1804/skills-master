@@ -368,11 +368,18 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
       ? "all"
       : sourceFilter;
 
-  const normalizeDir = (dir: string) => dir.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  const normalizeDir = (dir: string) => dir.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
   const ownerOf = useCallback(
     (dir: string) => {
       const target = normalizeDir(dir);
-      return tools.find((tool) => tool.key !== currentTool?.key && normalizeDir(tool.skills_dir) === target) ?? null;
+      const live = tools.filter(
+        (tool) =>
+          tool.key !== currentTool?.key &&
+          tool.installed &&
+          tool.enabled &&
+          normalizeDir(tool.skills_dir) === target
+      );
+      return live.find((t) => t.is_custom) ?? live[0] ?? null;
     },
     [currentTool?.key, tools]
   );

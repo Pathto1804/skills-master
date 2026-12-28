@@ -29,3 +29,15 @@ it("ticks only matching paths (ignoring leading skills/ or skill/) and sorts the
     ["b", false],
   ]);
 });
+
+it("strips leading skills/ only from the filter list, keeping exact rel_path matching", () => {
+  const both = [skill("foo"), skill("skills/foo")];
+  expect(previewSelections(both, ["skills/foo"]).map((r) => [r.rel_path, r.selected])).toEqual([
+    ["foo", true],
+    ["skills/foo", false],
+  ]);
+  expect(previewSelections(both, ["skills/skills/foo"]).map((r) => [r.rel_path, r.selected])).toEqual([
+    ["skills/foo", true],
+    ["foo", false],
+  ]);
+});

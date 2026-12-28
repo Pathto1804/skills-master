@@ -661,4 +661,40 @@ mod tests {
         let project_paths = get_custom_tool_project_paths(&store);
         assert_eq!(project_paths.get("omp_agent"), Some(&".explicit/skills".to_string()));
     }
+
+    #[test]
+    fn compute_read_by_names_other_installed_readers_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path().join("shared-skills");
+        let opencode_own = tmp.path().join("opencode-skills");
+        let uninstalled_own = tmp.path().join("uninstalled-skills");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&opencode_own).unwrap();
+        std::fs::create_dir_all(&uninstalled_own).unwrap();
+
+        let make = |key: &str, own: &std::path::Path, extra: Vec<String>| {
+            tool_adapters::ToolAdapter {
+                key: key.to_string(),
+                display_name: key.to_string(),
+                relative_skills_dir: String::new(),
+                relative_detect_dir: String::new(),
+                additional_detect_dirs: vec![],
+                additional_scan_dirs: extra,
+                override_skills_dir: Some(own.to_string_lossy().to_string()),
+                category: ToolCategory::Coding,
+                is_custom: true,
+                recursive_scan: false,
+                project_relative_skills_dir: None,
+            }
+        };
+
+        let owner = make("owner", &shared, vec![]);
+        let opencode = make("opencode", &opencode_own, vec![shared.to_string_lossy().to_string()]);
+        let same_dir = make("same_dir", &shared, vec![]);
+        // Installed list intentionally excludes uninstalled_agent.
+        let installed = vec![owner.clone(), opencode, same_dir];
+        let _uninstalled = make("uninstalled", &uninstalled_own, vec![shared.to_string_lossy().to_string()]);
+
+        assert_eq!(compute_read_by(&installed, &owner), vec!["opencode", "same_dir"]);
+    }
 }

@@ -22,6 +22,7 @@ import type {
   ToolInfo,
 } from "../lib/tauri";
 import type { BatchImportMode } from "../lib/batchImport";
+import { previewSelections } from "../lib/gitPreview";
 import { AgentIcon } from "./AgentIcon";
 
 interface SelectionItem {
@@ -82,17 +83,13 @@ function BatchImportDialogBody({
   const { t } = useTranslation();
   const [selections, setSelections] = useState<SelectionItem[]>(() => {
     if (initialSelectedPaths) {
-      const stripSkillsPrefix = (path: string) => path.replace(/^skills?\//, "");
-      const wanted = new Set(initialSelectedPaths.map(stripSkillsPrefix));
-      return previewSkills
-        .map((skill) => ({
-          rel_path: skill.rel_path,
-          name: skill.name,
-          description: skill.description,
-          already_installed: skill.already_installed,
-          selected: wanted.has(stripSkillsPrefix(skill.rel_path)),
-        }))
-        .sort((a, b) => Number(b.selected) - Number(a.selected));
+      return previewSelections(previewSkills, initialSelectedPaths).map((skill) => ({
+        rel_path: skill.rel_path,
+        name: skill.name,
+        description: skill.description,
+        already_installed: skill.already_installed,
+        selected: skill.selected,
+      }));
     }
     const allExisting =
       previewSkills.length > 0 && previewSkills.every((skill) => skill.already_installed);

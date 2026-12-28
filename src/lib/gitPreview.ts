@@ -11,9 +11,9 @@ export function previewSelections(
   only?: string[]
 ): GitPreviewSelection[] {
   if (!only) return skills.map((skill) => ({ ...skill, selected: true }));
-  const stripSkillsPrefix = (path: string) => path.replace(/^skills?\//, "");
-  const wanted = new Set(only.map(stripSkillsPrefix));
+  // The preview's paths start below the repository's `skills/` when it has one.
+  const wanted = new Set(only.map((path) => path.replace(/^skills?\//, "")));
   return skills
-    .map((skill) => ({ ...skill, selected: wanted.has(stripSkillsPrefix(skill.rel_path)) }))
+    .map((skill) => ({ ...skill, selected: wanted.has(skill.rel_path) }))
     .sort((a, b) => Number(b.selected) - Number(a.selected));
 }

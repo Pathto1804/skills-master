@@ -61,7 +61,7 @@ const tools: ToolInfo[] = [
 
 function preview(name: string, already_installed: boolean): GitSkillPreview {
   return {
-    rel_path: `skills/${name}`,
+    rel_path: name,
     name,
     description: `${name} desc`,
     already_installed,
@@ -121,7 +121,7 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       {}
     );
   });
@@ -193,7 +193,7 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       { preset_id: "p1" }
     );
   });
@@ -251,7 +251,7 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       {
         tags: ["suite", "custom-tag"],
         deploy_tools: ["claude_code"],
@@ -376,7 +376,7 @@ describe("BatchImportDialog", () => {
       confirmBtn.click();
     });
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta-custom" }],
+      [{ rel_path: "beta", name: "beta-custom" }],
       {}
     );
   });
@@ -509,9 +509,9 @@ describe("BatchImportDialog", () => {
     });
     expect(onConfirm).toHaveBeenCalledWith(
       [
-        { rel_path: "skills/beta", name: "beta" },
-        { rel_path: "skills/gamma", name: "gamma" },
-        { rel_path: "skills/delta", name: "delta" },
+        { rel_path: "beta", name: "beta" },
+        { rel_path: "gamma", name: "gamma" },
+        { rel_path: "delta", name: "delta" },
         { rel_path: "tools/epsilon-dir", name: "epsilon" },
       ],
       {}
