@@ -1669,7 +1669,7 @@ pub async fn install_from_skillssh(
     store: State<'_, Arc<SkillStore>>,
     cancel_registry: State<'_, Arc<InstallCancelRegistry>>,
     app_handle: tauri::AppHandle,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     let store = store.inner().clone();
     let proxy_config = store.proxy_config();
     let registry = cancel_registry.inner().clone();
@@ -1705,9 +1705,9 @@ pub async fn install_from_skillssh(
                 &cancel,
             );
             log_install_outcome(&store, "well-known", outcome.as_ref());
-            outcome?;
+            let (installed_id, _) = outcome?;
             emit_progress("done");
-            return Ok(());
+            return Ok(installed_id);
         }
 
         let outcome = (|| -> Result<(String, String), AppError> {
@@ -1771,10 +1771,10 @@ pub async fn install_from_skillssh(
         })();
 
         log_install_outcome(&store, "skillssh", outcome.as_ref());
-        outcome?;
+        let (installed_id, _) = outcome?;
 
         emit_progress("done");
-        Ok(())
+        Ok(installed_id)
     })
     .await?
 }

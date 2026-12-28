@@ -65,6 +65,7 @@ export function InstallSkills() {
     refreshTools,
     managedSkills,
     openSkillDetailById,
+    setSkillsToDeploy,
   } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -156,17 +157,17 @@ export function InstallSkills() {
     }
   }, []);
 
-  const installedSourceRefs = useMemo(() => {
-    const set = new Set<string>();
+  const installedSkillBySourceRef = useMemo(() => {
+    const map = new Map<string, api.ManagedSkill>();
     for (const skill of managedSkills) {
       if (skill.source_type === "skillssh" && skill.source_ref) {
-        set.add(skill.source_ref);
+        map.set(skill.source_ref, skill);
       } else if (skill.source_type === "well-known" && skill.source_ref) {
         const site = skill.source_ref.match(SKILLS_SH_SITE_REF);
-        if (site) set.add(`${site[1]}/${site[2]}`);
+        if (site) map.set(`${site[1]}/${site[2]}`, skill);
       }
     }
-    return set;
+    return map;
   }, [managedSkills]);
 
   const findInstalledByGitUrl = useCallback((url: string) => {
@@ -345,6 +346,10 @@ export function InstallSkills() {
     toast.success(t("install.toast.success", { name: installed.name }), {
       id: toastId,
       action: {
+        label: t("install.addToAgents.action"),
+        onClick: () => setSkillsToDeploy([installed.skill_id]),
+      },
+      cancel: {
         label: t("install.toast.view"),
         onClick: () => {
           openSkillDetailById(installed.skill_id);
@@ -425,11 +430,15 @@ export function InstallSkills() {
           }
         }
       );
-      await api.installFromSkillssh(skill.source, skill.skill_id);
+      const installedId = await api.installFromSkillssh(skill.source, skill.skill_id);
       await Promise.all([refreshPresets(), refreshManagedSkills()]);
       toast.success(t("install.toast.success", { name: displayName }), {
         id: toastId,
         action: {
+          label: t("install.addToAgents.action"),
+          onClick: () => setSkillsToDeploy([installedId]),
+        },
+        cancel: {
           label: t("install.toast.view"),
           onClick: () => goToSkill(displayName),
         },
@@ -546,7 +555,19 @@ export function InstallSkills() {
             count: summary.deployed_count,
           })}`
         : baseText;
-    toast.success(message);
+    const offerAddToAgents =
+      summary.deployed_count === 0 && summary.installed_skill_ids.length > 0;
+    toast.success(
+      message,
+      offerAddToAgents
+        ? {
+            action: {
+              label: t("install.addToAgents.action"),
+              onClick: () => setSkillsToDeploy(summary.installed_skill_ids),
+            },
+          }
+        : undefined
+    );
     if (summary.deploy_skipped.length > 0) {
       const preview = summary.deploy_skipped.slice(0, 3).join("; ");
       const more =
@@ -1087,7 +1108,8 @@ export function InstallSkills() {
                       const owner = skill.source.split("/")[0];
                       const avatarUrl = `https://github.com/${owner}.png?size=32`;
                       const sourceRef = `${skill.source}/${skill.skill_id}`;
-                      const isInstalled = installedSourceRefs.has(sourceRef);
+                      const installedSkill = installedSkillBySourceRef.get(sourceRef);
+                      const isInstalled = Boolean(installedSkill);
 
                       return (
                       <div
@@ -1181,11 +1203,16 @@ export function InstallSkills() {
                                   : skill.installs}
                             </span>
                           )}
-                          {isInstalled ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[13px] leading-4 font-medium text-emerald-600 dark:text-emerald-400">
-                              <Check className="h-3 w-3" />
-                              {t("install.installed")}
-                            </span>
+                          {installedSkill ? (
+                            <button
+                              type="button"
+                              onClick={() => setSkillsToDeploy([installedSkill.id])}
+                              title={t("install.addToAgents.action")}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                              {t("install.addToAgents.short")}
+                            </button>
                           ) : null}
                         </div>
                       </div>

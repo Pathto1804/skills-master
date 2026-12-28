@@ -718,10 +718,20 @@
       "installing": "Installing {{name}}...",
       "syncing": "Syncing to tools...",
       "success": "{{name}} installed successfully",
+      "successMany": "{{count}} skills installed",
       "done": "Done",
       "cancelled": "Installation cancelled",
       "timeout": "Installation timed out — check your network",
       "view": "View"
+    },
+    "addToAgents": {
+      "title": "Add {{count}} skills to agents",
+      "titleSingle": "Add {{name}} to agents",
+      "description": "Pick the agents that should use these skills.",
+      "lastUsed": "Last time's agents are checked. Change them if you like.",
+      "short": "Agent",
+      "action": "Add to Agents",
+      "apply": "Add"
     },
     "local": {
       "title": "Import a local skill source",

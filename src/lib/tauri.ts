@@ -550,8 +550,9 @@ export const confirmLocalBatchImport = (
     options: options ?? null,
   });
 
+/** Resolves to the id of the installed skill. */
 export const installFromSkillssh = (source: string, skillId: string) =>
-  invoke<void>("install_from_skillssh", { source, skillId });
+  invoke<string>("install_from_skillssh", { source, skillId });
 
 export const cancelInstall = (key: string) =>
   invoke<boolean>("cancel_install", { key });

@@ -17,6 +17,8 @@ interface AppState {
   appError: string | null;
   helpOpen: boolean;
   detailSkillId: string | null;
+  /** Skill ids waiting to be deployed via `DeployInstalledDialog`, or null when closed. */
+  skillsToDeploy: string[] | null;
   /** Result of the last app-version check. Notification only: installing an
    *  update is always started by the user from Settings. */
   appUpdate: AppUpdateInfo | null;
@@ -33,6 +35,7 @@ interface AppState {
   closeHelp: () => void;
   openSkillDetailById: (skillId: string) => void;
   closeSkillDetail: () => void;
+  setSkillsToDeploy: (skillIds: string[] | null) => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -53,6 +56,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [appError, setAppError] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailSkillId, setDetailSkillId] = useState<string | null>(null);
+  const [skillsToDeploy, setSkillsToDeploy] = useState<string[] | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const skillUpdateCheckedRef = useRef(false);
   const appUpdateCheckedRef = useRef(false);
@@ -440,6 +444,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         appError,
         helpOpen,
         detailSkillId,
+        skillsToDeploy,
         appUpdate,
         refreshAppUpdate,
         refreshAppData,
@@ -454,6 +459,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         closeHelp: () => setHelpOpen(false),
         openSkillDetailById: (skillId: string) => setDetailSkillId(skillId),
         closeSkillDetail: () => setDetailSkillId(null),
+        setSkillsToDeploy,
       }}
     >
       {children}

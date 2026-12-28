@@ -425,3 +425,21 @@
      - 前端新增 `NewRepoSkillsNotice`、`gitPreview.ts` 与 `gitRepoLabel`；`InstallSkills` 接收 `location.state.gitPreview` 并在保留右侧策展栏的 `BatchImportDialog` 中通过 `initialSelectedPaths` 预勾并置顶新增项。
      - `AppContext.tsx` 应用 `c907d45`：将启动技能更新轮次的 `autoCheckInFlightRef` 替换为单次闩锁 `skillUpdateCheckedRef`，并为自动更新 Toast（含 Fork 的 `skipped_customized`）绑定固定 ID 防止重复堆叠。
 - **影响文件**：`src-tauri/src/core/{tool_adapters,tool_service,project_scanner,skill_metadata,git_fetcher}.rs`、`src-tauri/src/commands/{mod,tools,agent_workspace,projects,new_repo_skills,skills}.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/{tauri,sharedFolders,gitPreview,skillSource}.ts`、`src/lib/gitPreview.test.ts`、`src/utils.ts`、`src/context/AppContext.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.test.tsx`、`src/views/{Settings,WorkspaceView,MySkills,InstallSkills}.tsx`、`src/views/MySkills.sourceGone.test.tsx`、相关 `ToolInfo` 测试夹具、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-028] 2026-12-28 — 跟进上游 P1：历史 Git 仓库列表、批量导入细节优化与装完即添加到 Agent
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支）
+- **背景**：继续吸收上游 `v1.50.0–v1.51.0` 中改善安装闭环的两项功能（`#786` 历史 Git 仓库列表、`#814` 装完即添加到 Agent），并落实 Batch 3–4 审查修复（`ownerOf` 大小写与可用性守卫、`previewSelections` 精确 `rel_path` 匹配）。
+- **决策**：
+  1. **Batch 3–4 审查修复（`03d9360`）**：`WorkspaceView.normalizeDir` 增加 `.toLowerCase()`、`ownerOf` 仅匹配 `installed && enabled` 且优先 `is_custom`；`previewSelections` 仅剥离 `only` 侧的 `^skills?/` 前缀并与 `skill.rel_path` 精确比对，`BatchImportDialog` 直接复用该纯函数。
+  2. **Batch 5 — Git 安装页历史仓库（上游 `6b57580`, `#786`）+ `BatchImportDialog` 增强**：
+     - `gitPreview.ts` 新增 `installedRepos(managedSkills)`（复用 `buildSourceGroups`，仅含不含凭据的 `label`、可用 URL 及已安装数量）；`InstallSkills` 在 Git 卡片下渲染历史仓库胶囊，点击直接拉起预览。
+     - `BatchImportDialog` 保持单列布局与右侧策展侧栏不变：`FILTER_THRESHOLD` 由 `6` 降至 `4`；默认排序未安装项在 `already_installed` 之前；筛选列表存在未安装项时，「全选」仅勾选未安装项（全部已安装时保留全选重装行为）。
+  3. **Batch 6 — 装完即添加到 Agent（上游 `1df3a23`, `#814`）**：
+     - `install_from_skillssh` 返回 `Result<String, AppError>`（已安装技能 ID）；`confirm_git_install` / `confirm_local_batch_import` 维持返回 `BatchInstallSummary`（已含 `installed_skill_ids` 与 `deployed_count`）。
+     - 新增 `src/lib/lastAgents.ts`（独立键名 `skills-master.lastAgents` 满足 `[Fork-004]` 共存隔离）与 `src/lib/deployMissing.ts`；`AppContext` 新增 `skillsToDeploy` 状态。
+     - `BatchSyncAgentDialog` 保留默认双模式，新增可选 `initialAgents`、`deployOnly`、`title`、`description`、`applyLabel`；新增 `DeployInstalledDialog` 并挂载于 `App.tsx`。
+     - `InstallSkills` 在市场安装、单本地/压缩包安装及 `deployed_count === 0` 的批量导入成功 Toast 中提供「添加到 Agent」主按钮；市场卡片已安装项改为可点击 `+ Agent` 按钮。文案统一归入 `install.addToAgents.*` 与 `install.toast.successMany`。
+- **影响文件**：`src-tauri/src/commands/skills.rs`、`src/lib/{tauri,gitPreview,lastAgents,deployMissing}.ts`、`src/lib/gitPreview.test.ts`、`src/context/AppContext.tsx`、`src/App.tsx`、`src/components/{BatchImportDialog,BatchSyncAgentDialog,DeployInstalledDialog}.tsx`、`src/components/{BatchImportDialog,DeployInstalledDialog}.test.tsx`、`src/views/{InstallSkills,InstallSkills.test}.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
