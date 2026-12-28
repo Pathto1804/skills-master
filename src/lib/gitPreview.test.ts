@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { GitSkillPreview } from "./tauri";
-import { previewSelections } from "./gitPreview";
+import type { GitSkillPreview, ManagedSkill } from "./tauri";
+import { installedRepos, previewSelections } from "./gitPreview";
 
 const skill = (rel_path: string): GitSkillPreview => ({
   rel_path,
@@ -40,4 +40,36 @@ it("strips leading skills/ only from the filter list, keeping exact rel_path mat
     ["skills/foo", true],
     ["foo", false],
   ]);
+});
+
+const from = (
+  source_ref_resolved: string | null,
+  source_subpath: string | null,
+  source_branch: string | null = null
+) =>
+  ({
+    source_type: "git",
+    source_ref: source_ref_resolved,
+    source_ref_resolved,
+    source_subpath,
+    source_branch,
+  }) as ManagedSkill;
+
+it("lists each installed repository once without credentials and prefers default branch", () => {
+  const repos = installedRepos([
+    from("https://me:secret@git.example.com/o/private.git", "skills/a"),
+    from("https://github.com/o/r.git", "skills/a", "dev"),
+    from("git@github.com:O/R.git", "skills/b"),
+    { ...from("/tmp/local", null), source_type: "local" },
+  ]);
+  expect(repos.map((repo) => repo.label)).toEqual(["o/r", "git.example.com/o/private"]);
+  expect(repos[0].url).toBe("git@github.com:O/R.git");
+  expect(repos[0].installed).toEqual(["skills/a", "skills/b"]);
+});
+
+it("keeps GitHub branch URLs and skips non-GitHub branch repos that cannot encode branch", () => {
+  expect(installedRepos([from("https://github.com/o/r.git", "a", "dev")])[0].url).toBe(
+    "https://github.com/o/r/tree/dev"
+  );
+  expect(installedRepos([from("https://gitlab.com/o/r.git", "a", "dev")])).toEqual([]);
 });

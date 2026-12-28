@@ -105,8 +105,9 @@ describe("BatchImportDialog", () => {
 
     const checkboxes = node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(checkboxes).toHaveLength(2);
-    expect(checkboxes[0].checked).toBe(false);
-    expect(checkboxes[1].checked).toBe(true);
+    // Uninstalled skill ("beta") is sorted first and checked; already_installed ("alpha") is second and unchecked.
+    expect(checkboxes[0].checked).toBe(true);
+    expect(checkboxes[1].checked).toBe(false);
     expect(node.textContent).toContain("install.batchImportDialog.alreadyInstalled");
 
     // Deploy section starts collapsed (Claude Code button not rendered yet)
@@ -284,6 +285,46 @@ describe("BatchImportDialog", () => {
     expect(node.textContent).toContain('footerImportCount:{"count":1}');
   });
 
+  it("sorts uninstalled skills before already_installed and Select All skips already_installed when new ones exist", () => {
+    const node = mount(
+      <BatchImportDialog
+        open={true}
+        mode="git"
+        sourceLabel="https://github.com/acme/skills"
+        suggestedName="skills"
+        previewSkills={[
+          preview("installed-one", true),
+          preview("new-one", false),
+          preview("new-two", false),
+        ]}
+        presets={presets}
+        allTags={[]}
+        tools={tools}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn(async () => {})}
+      />
+    );
+
+    const rows = Array.from(node.querySelectorAll('button[aria-label*="rename"]')).map((el) =>
+      el.getAttribute("aria-label")
+    );
+    expect(rows[0]).toContain("new-one");
+    expect(rows[1]).toContain("new-two");
+    expect(rows[2]).toContain("installed-one");
+
+    const deselectBtn = Array.from(node.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "install.batchImportDialog.deselectAll"
+    )!;
+    const selectAllBtn = Array.from(node.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "install.batchImportDialog.selectAll"
+    )!;
+    act(() => deselectBtn.click());
+    expect(node.textContent).toContain("footerNoneSelected");
+    act(() => selectAllBtn.click());
+    expect(node.textContent).toContain('footerImportCount:{"count":2}');
+  });
+
   it("renders clean rows by default and supports inline rename with Enter, blur fallback, and Escape", async () => {
     const onClose = vi.fn();
     const onConfirm = vi.fn(async () => {});
@@ -419,15 +460,15 @@ describe("BatchImportDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows skill filter only when >= 6 skills and preserves selections across filtering", async () => {
-    const fiveSkills = ["s1", "s2", "s3", "s4", "s5"].map((n) => preview(n, false));
+  it("shows skill filter only when >= 4 skills and preserves selections across filtering", async () => {
+    const threeSkills = ["s1", "s2", "s3"].map((n) => preview(n, false));
     const smallNode = mount(
       <BatchImportDialog
         open={true}
         mode="git"
-        sourceLabel="https://github.com/org/five"
-        suggestedName="five"
-        previewSkills={fiveSkills}
+        sourceLabel="https://github.com/org/three"
+        suggestedName="three"
+        previewSkills={threeSkills}
         presets={presets}
         allTags={[]}
         tools={tools}

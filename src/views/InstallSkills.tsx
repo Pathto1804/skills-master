@@ -44,6 +44,7 @@ import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
 import { getErrorMessage, getErrorKind } from "../lib/error";
+import { installedRepos } from "../lib/gitPreview";
 
 const MARKET_PAGE_SIZE = 24;
 const MARKET_SEARCH_STEP = 60;
@@ -501,6 +502,8 @@ export function InstallSkills() {
       unlisten?.();
     }
   };
+
+  const knownRepos = useMemo(() => installedRepos(managedSkills), [managedSkills]);
 
   const handleGitPreview = () => previewRepo(gitUrl.trim());
 
@@ -1564,6 +1567,28 @@ export function InstallSkills() {
                   </button>
                 )}
               </div>
+              {knownRepos.length > 0 && (
+                <div className="border-t border-border-faint pt-3">
+                  <p className="mb-2 text-[12px] text-muted">{t("install.knownRepos")}</p>
+                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto scrollbar-hide">
+                    {knownRepos.map((repo) => (
+                      <button
+                        key={repo.url}
+                        type="button"
+                        onClick={() => {
+                          setGitUrl(repo.url);
+                          void previewRepo(repo.url);
+                        }}
+                        disabled={gitLoading}
+                        className="max-w-full truncate rounded-full bg-surface-hover px-2.5 py-0.5 text-[12px] font-medium text-tertiary transition-colors hover:text-primary disabled:opacity-50"
+                      >
+                        {repo.label}{" "}
+                        <span className="tabular-nums text-muted">{repo.installed.length}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
