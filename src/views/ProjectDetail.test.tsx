@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => {
       targets: [],
       preset_ids: ["p1"],
       tags: [],
+      note: "",
     },
   ];
   const exportTargets: ProjectAgentTarget[] = [

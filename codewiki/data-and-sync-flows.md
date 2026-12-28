@@ -8,6 +8,7 @@
 - `skill_targets`：全局 Agent 部署记录表（`(skill_id, tool)` 唯一，`target_path`、`mode`、`status`、`source_hash`）。
 - `scenarios` / `scenario_skills` / `scenario_skill_tools` / `active_scenario`：Preset（内部仍称 Scenario）定义、成员关系及 per-skill per-tool 开关。
 - `skill_tags`：技能标签多对多映射。
+- `skill_notes`：技能本机单行备注表（`skill_id` 主键、无外键约束；换行转空格并 trim，空串删行；**仅存于本机 SQLite，不写入 `SKILL.md`、`.skills-manager/` 元数据或 Git 备份**，可跨越 reindex、上游更新与备份恢复保留，删除技能时显式清理）。
 - `projects`：项目工作区（`project`）与独立链接工作区（`linked`）配置。
 - `discovered_skills`、`settings`、`skillssh_cache`：本地扫描缓存、应用配置与市场缓存。`settings` 中 `proxy_mode`（非敏感，`system`/`manual`/`direct`）与加密键 `proxy_url` 共同描述代理配置；`proxy_mode` 缺失或非法时，由 `SkillStore::proxy_config()` 按 `proxy_url` 是否非空推导为 `manual` 或 `system`，`proxy_url` 在模式切换时保留。`git_backup_remote_url` 同样经 AES-256-GCM 加密存储。
 
@@ -27,7 +28,7 @@
 - **显式部署与 `active_scenario` 退场边界（`[Fork-011]`）**：
   - GUI 启动不再调用 `ensure_default_startup_scenario` 创建 `"Default"` Preset 或隐式同步；仅调用 `cleanup_dangling_active_scenario` 清理失效指针，并执行 `resync_targets_to_sync_mode` 对齐既有 `skill_targets` 的同步模式；
   - 设置页开启 Agent 仅更新 `disabled_tools`（零磁盘写操作）；修改 Agent `skills_dir` 时先记录该工具原有的 `skill_targets`、释放旧路径，再仅将原有已部署技能迁移到新路径；
-  - 单技能或批量显式部署（`sync_skill_to_tool`、`unsync_skill_from_tool`、`apply_skills_to_tools`）不再回写 `active_scenario` 的 `scenario_skill_tools`，彻底消除"重启复活"；`active_scenario` 与 `scenario_skill_tools` 表/元数据字段在协议层（`LATEST_VERSION = 9`、`SCHEMA_VERSION = 1`）保持原样兼容，供 Git 备份与 CLI `presets use` / `skills sync` 使用（无 `active_scenario` 且未传 `--preset`/`--sync-preset` 时 CLI 返回明确引导错误）；
+  - 单技能或批量显式部署（`sync_skill_to_tool`、`unsync_skill_from_tool`、`apply_skills_to_tools`）不再回写 `active_scenario` 的 `scenario_skill_tools`，彻底消除"重启复活"；`active_scenario` 与 `scenario_skill_tools` 表/元数据字段在协议层（`LATEST_VERSION = 10`、`SCHEMA_VERSION = 1`）保持原样兼容，供 Git 备份与 CLI `presets use` / `skills sync` 使用（无 `active_scenario` 且未传 `--preset`/`--sync-preset` 时 CLI 返回明确引导错误）；
   - **重叠 Preset 卸载保护与单一数据源**：`PresetBar`、`PresetDeployDialog`（`src/lib/presetOverlap.ts`）与系统托盘（`src-tauri/src/lib.rs` `plan_tray_preset_removal_skills`）在卸载 Preset 时，均跳过仍被其他完全激活（`active`）Preset 持有的共享技能；前端 `AppContext` 统一管理 SQLite `tool_order`（`reorderTools`）与共享 `agentDiskCounts`。
 - **保护机制**：若元数据 `skills/` 为空但中央仓库实际存在 Skill 目录，且 SQLite 库完好（`db_library_is_intact`），则拒绝清空库并从 SQLite 重建元数据；任何持久化功能若遗漏写入 `sync_metadata`，将在下次启动时被覆盖还原。
 

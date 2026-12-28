@@ -130,6 +130,7 @@ const skills: ManagedSkill[] = [
     ],
     preset_ids: ["p1"],
     tags: [],
+    note: "",
   },
   {
     id: "beta",
@@ -163,6 +164,7 @@ const skills: ManagedSkill[] = [
     ],
     preset_ids: ["p1"],
     tags: [],
+    note: "",
   },
   {
     id: "gamma",
@@ -186,6 +188,7 @@ const skills: ManagedSkill[] = [
     targets: [],
     preset_ids: [],
     tags: [],
+    note: "",
   },
 ];
 

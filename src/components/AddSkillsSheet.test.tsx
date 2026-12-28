@@ -57,6 +57,7 @@ const makeSkill = (
   targets: [],
   preset_ids,
   tags: [],
+  note: "",
 });
 
 const presets: Preset[] = [

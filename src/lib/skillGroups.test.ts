@@ -24,6 +24,7 @@ const skill = (id: string, tags: string[]): ManagedSkill => ({
   targets: [],
   preset_ids: [],
   tags,
+  note: "",
 });
 
 describe("buildTagGroups", () => {

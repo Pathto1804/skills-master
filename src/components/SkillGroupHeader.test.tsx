@@ -35,6 +35,7 @@ const skill = (id: string): ManagedSkill => ({
   targets: [],
   preset_ids: [],
   tags: [],
+  note: "",
 });
 
 afterEach(() => {

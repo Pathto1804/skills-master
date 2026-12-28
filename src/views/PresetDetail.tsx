@@ -108,6 +108,7 @@ export function PresetDetail() {
     handleDetachSource,
     handleAddTag,
     handleRemoveTag,
+    handleSaveNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,
@@ -752,6 +753,7 @@ export function PresetDetail() {
         allTags={allTags}
         onAddTag={selectedSkill ? (tag) => handleAddTag(selectedSkill, tag) : undefined}
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
+        onSaveNote={selectedSkill ? (value) => { void handleSaveNote(selectedSkill, value); } : undefined}
       />
 
       <ConfirmDialog

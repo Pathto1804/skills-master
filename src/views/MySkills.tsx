@@ -41,8 +41,9 @@ import { BatchSyncAgentDialog, type BatchSyncAgentMode } from "../components/Bat
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { SyncDots } from "../components/SyncDots";
-import { CardActionMenu } from "../components/CardActionMenu";
+import { CardActionMenu, type CardAction } from "../components/CardActionMenu";
 import { SkillTagEditor } from "../components/SkillTagEditor";
+import { SkillNoteEditor } from "../components/SkillNoteEditor";
 import * as api from "../lib/tauri";
 import { getTagColor, pruneStaleTagFilters, UNTAGGED_FILTER } from "../lib/skillTags";
 import type {
@@ -148,6 +149,8 @@ export function MySkills() {
   const [tagEditSkillId, setTagEditSkillId] = useState<string | null>(null);
   const [menuSkillId, setMenuSkillId] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState("");
+  const [noteEditSkillId, setNoteEditSkillId] = useState<string | null>(null);
+  const [noteInput, setNoteInput] = useState("");
   const [mergeReviewSkillId, setMergeReviewSkillId] = useState<string | null>(null);
 
   const {
@@ -168,6 +171,7 @@ export function MySkills() {
     handleDetachSource,
     handleAddTag: addSkillTag,
     handleRemoveTag,
+    handleSaveNote: saveSkillNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,
@@ -331,6 +335,7 @@ export function MySkills() {
         displayName,
         centralDirName(skill),
         skill.description,
+        skill.note,
       ]);
       if (!matchesSearch) return false;
 
@@ -989,6 +994,35 @@ export function MySkills() {
   const sourceTypeLabel = (skill: ManagedSkill) =>
     skill.source_type === "skillssh" ? "skills.sh" : skill.source_type;
 
+  /** Persist the local note. Note lives only in skill_notes, never in SKILL.md. */
+  const handleSaveNote = async (skill: ManagedSkill, rawValue: string) => {
+    setNoteEditSkillId(null);
+    setNoteInput("");
+    await saveSkillNote(skill, rawValue);
+  };
+
+  /** For the menu of a card or a row; the detail sheet has a field for it. */
+  const noteAction = (skill: ManagedSkill): CardAction => ({
+    key: "note",
+    label: skill.note ? t("mySkills.editNote") : t("mySkills.notePlaceholder"),
+    icon: <Pencil className="h-3.5 w-3.5" />,
+    onSelect: () => { setNoteEditSkillId(skill.id); setNoteInput(skill.note ?? ""); },
+  });
+
+  const noteEditor = (skill: ManagedSkill, className?: string) => (
+    <SkillNoteEditor
+      className={className}
+      note={skill.note ?? ""}
+      placeholder={t("mySkills.notePlaceholder")}
+      editing={noteEditSkillId === skill.id}
+      value={noteInput}
+      onValueChange={setNoteInput}
+      onStartEditing={() => { setNoteEditSkillId(skill.id); setNoteInput(skill.note ?? ""); }}
+      onStopEditing={() => { setNoteEditSkillId(null); setNoteInput(""); }}
+      onCommit={(value) => { void handleSaveNote(skill, value); }}
+    />
+  );
+
   const statusBadge = (skill: ManagedSkill) => {
     if (skill.update_status === "update_available") {
       return {
@@ -1431,7 +1465,7 @@ export function MySkills() {
                             ? "opacity-100"
                             : "opacity-0 group-hover:opacity-100"
                         )}
-                        actions={skillMenuActions(skill)}
+                        actions={[noteAction(skill), ...skillMenuActions(skill)]}
                       />
                     )}
                   </div>
@@ -1440,6 +1474,7 @@ export function MySkills() {
                     <p className="text-[13px] leading-[18px] text-muted truncate">
                       {skill.description || "—"}
                     </p>
+                    {(skill.note || noteEditSkillId === skill.id) && noteEditor(skill)}
                     {((badge && !showUpdatePill) || conflictIds.has(skill.id)) && (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         {conflictIds.has(skill.id) && (
@@ -1589,9 +1624,14 @@ export function MySkills() {
                   {displayName}
                 </h3>
 
-                <p className="min-w-0 flex-1 truncate text-[13px] text-muted">
-                  {skill.description || "—"}
-                </p>
+                {noteEditSkillId === skill.id ? noteEditor(skill, "-my-1.5 min-w-0 flex-1") : (
+                  <p
+                    className="min-w-0 flex-1 truncate text-[13px] text-muted"
+                    title={skill.note ? skill.description ?? undefined : undefined}
+                  >
+                    {skill.note || skill.description || "—"}
+                  </p>
+                )}
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {skill.tags.map((tag) => (
@@ -1707,7 +1747,7 @@ export function MySkills() {
                           ? "opacity-100"
                           : "opacity-0 group-hover:opacity-100"
                       )}
-                      actions={skillMenuActions(skill)}
+                      actions={[noteAction(skill), ...skillMenuActions(skill)]}
                     />
                   </div>
                 )}
@@ -1742,6 +1782,7 @@ export function MySkills() {
         allTags={allTags}
         onAddTag={selectedSkill ? (tag) => handleAddTag(selectedSkill, tag) : undefined}
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
+        onSaveNote={selectedSkill ? (value) => { void handleSaveNote(selectedSkill, value); } : undefined}
       />
 
       <ConfirmDialog

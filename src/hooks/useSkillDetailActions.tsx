@@ -238,6 +238,21 @@ export function useSkillDetailActions({
     [onAfterTagChange, refreshManagedSkills, t]
   );
 
+  /** Persist the local note. Note lives only in skill_notes, never in SKILL.md. */
+  const handleSaveNote = useCallback(
+    async (skill: ManagedSkill, rawValue: string) => {
+      const value = rawValue.replace(/[\r\n]/g, " ").trim();
+      if (value === (skill.note ?? "")) return;
+      try {
+        await api.setSkillNote(skill.id, value);
+        await refreshManagedSkills();
+      } catch (error: unknown) {
+        toast.error(getErrorMessage(error, t("common.error")));
+      }
+    },
+    [refreshManagedSkills, t]
+  );
+
   const handleDeleteSkill = useCallback(
     (skill: ManagedSkill) => {
       setDeletingIds((prev) => {
@@ -331,6 +346,7 @@ export function useSkillDetailActions({
     handleDetachSource,
     handleAddTag,
     handleRemoveTag,
+    handleSaveNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,

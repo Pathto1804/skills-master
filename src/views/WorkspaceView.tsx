@@ -396,6 +396,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
     handleDetachSource,
     handleAddTag,
     handleRemoveTag,
+    handleSaveNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,
@@ -1229,6 +1230,7 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
         allTags={allManagedTags}
         onAddTag={selectedManagedSkill ? (tag) => handleAddTag(selectedManagedSkill, tag) : undefined}
         onRemoveTag={selectedManagedSkill ? (tag) => { void handleRemoveTag(selectedManagedSkill, tag); } : undefined}
+        onSaveNote={selectedManagedSkill ? (value) => { void handleSaveNote(selectedManagedSkill, value); } : undefined}
       />
 
       <DetailSheet

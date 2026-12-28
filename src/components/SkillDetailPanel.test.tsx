@@ -268,6 +268,7 @@ const skill: ManagedSkill = {
   ],
   preset_ids: ["p1"],
   tags: [],
+  note: "",
 };
 
 const gitSkill: ManagedSkill = {

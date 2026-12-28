@@ -56,6 +56,7 @@ const mocks = vi.hoisted(() => {
       ],
       preset_ids: ["p1"],
       tags: [],
+      note: "",
     },
   ];
   const presets: Preset[] = [

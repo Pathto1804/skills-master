@@ -388,3 +388,20 @@
   4. **macOS 标题栏与字体间距（上游 `#800`/`#739`）**：`Layout.tsx` 改用 `data-tauri-drag-region` 并移除 `useDragWindow.ts`；`tailwind.config.js` 优化 macOS 西里尔字母字体回退顺序。
   5. **未纳入本批项**：`@tauri-apps/cli 2.13.1`（`#748`）与 Linux `open = "5"`（`#750`）因涉及 lockfile / 17 文件跨平台改动，留待单独分支处理；`skills/manage-skills/SKILL.md` 保留 Fork `skills-master-cli` 命名。
 - **影响文件**：`src-tauri/src/core/{skill_metadata,tool_adapters,scanner,migrations}.rs`、`src-tauri/src/commands/projects.rs`、`src/components/{SkillMarkdown,Layout}.tsx`、`src/components/SkillMarkdown.test.tsx`、`src/hooks/useDragWindow.ts`（删除）、`src/lib/agentIcons.ts`、`public/agent-icons/freebuff.png`、`tailwind.config.js`、`skills/manage-skills/SKILL.md`、`AGENTS.md`、`codewiki/{data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-026] 2026-12-28 — 跟进上游 P1：多 Skill bundle `children` 暴露与本机备注 UI/CLI
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支，分两笔原子提交落地）
+- **背景**：在 `[Fork-025]` 完成 P0 兼容修复与 Schema v10 `skill_notes` 建表后，需跟进两项低冲突、高价值的日常体验能力：多 Skill bundle 子技能检索（上游 `#795`）与本机单行备注读写（上游 `#736` 及 `#782` / `#813` 中仅与备注展示相关的 UI 精选）。
+- **决策**：
+  1. **Batch 1 — 多 Skill bundle `children` 暴露与搜索（上游 `47e86f1`, `#795`）**：
+     - `scanner::RECURSIVE_SCAN_SKIP_DIRS` 提升为 `pub const`，供 CLI 复用跳过规则（`.hub` / `.git` / `node_modules`）。
+     - `skills-master-cli` 新增 `bundle_children(root)`（`WalkDir::min_depth(1)`，不跟随 symlink），结果排序去重写入 `SkillSummary.children`（空列表省略）；`list_skills_filtered` 的 `--query` 同步匹配 `children`，并更新 `--help` 文档与单元测试。
+  2. **Batch 2 — Skill 本地备注 UI + CLI `skills note`（上游 `4ee29a7` `#736` + 精选 `#782`/`#813`）**：
+     - 保持 `LATEST_VERSION = 10` 不变；`SkillStore` 新增 `get_notes_map` / `get_note_for_skill` / `normalize_note`（换行转空格并 trim）/ `set_note_for_skill`（空串删行）。备注严格为本机数据，**不写入 `SKILL.md`、`.skills-manager/` 元数据或 Git 备份**，可在 reindex / 更新 / restore 中保留，仅在 `delete_managed_skills_by_ids` 中随技能删除而清理。
+     - `ManagedSkillDto` 与 `SkillDetail` 新增 `note: String`，新增 IPC `set_skill_note` 并在 `lib.rs` 注册；`skills-master-cli` 新增 `skills note <skill> [text] [--dry-run]`（输出 `NoteReport`）及 `skills/manage-skills/SKILL.md` 文档章节。
+     - 前端新增 `SkillNoteEditor`（支持 Enter/blur 提交、Escape 取消、IME 组合键保护）与 `useSkillDetailActions.handleSaveNote`，使 `MySkills`、`PresetDetail`、`WorkspaceView` 的 `SkillDetailPanel` 统一支持备注编辑（保留 Fork 的 `customizedBadge` 与 CM6 工作台，并展示 `mySkills.noteLocalOnly` 提示）。
+     - `MySkills.tsx` 仅吸收 `#782`/`#813` 的备注交互精选：搜索匹配 `skill.note`、列表视图优先展示备注并悬停显示原描述、网格/列表 `CardActionMenu` 增加「编辑备注…」入口、网格仅在存在备注或正在编辑时渲染 `SkillNoteEditor` 避免悬停跳动、列表编辑时行内替换描述区域。**未引入** `#782` 的 `heldOrder` 预设拖拽锁定与 `#813` 的 `FilterMenu` / `useSessionState` / 移除 `ChannelPills` & `SourcePicker`。
+- **影响文件**：`src-tauri/src/core/{scanner,skill_store,sync_metadata}.rs`、`src-tauri/src/commands/skills.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/tauri.ts`、`src/hooks/useSkillDetailActions.tsx`、`src/components/{SkillNoteEditor,SkillDetailPanel}.tsx`、`src/components/SkillNoteEditor.test.tsx`、`src/views/{MySkills,PresetDetail,WorkspaceView}.tsx`、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、相关 `ManagedSkill` 测试夹具与 `codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
