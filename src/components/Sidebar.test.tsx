@@ -67,7 +67,7 @@ afterEach(() => {
 
 describe("Sidebar preset routing and mutual exclusion", () => {
   it("highlights only Library on /my-skills and only the active preset on /presets/:id", () => {
-    const libraryNode = mount(<Sidebar />);
+    const libraryNode = mount(<Sidebar onSearch={() => {}} />);
     const libraryLink = libraryNode.querySelector('a[href="/my-skills"]')!;
     const webBtn = Array.from(libraryNode.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Web")
@@ -77,7 +77,7 @@ describe("Sidebar preset routing and mutual exclusion", () => {
 
     cleanup();
     mocks.pathname = "/presets/p1";
-    const presetNode = mount(<Sidebar />);
+    const presetNode = mount(<Sidebar onSearch={() => {}} />);
     const presetLibraryLink = presetNode.querySelector('a[href="/my-skills"]')!;
     const presetWebBtn = Array.from(presetNode.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Web")
@@ -88,7 +88,7 @@ describe("Sidebar preset routing and mutual exclusion", () => {
 
   it("navigates to /presets/:id on click and creation, and returns to /my-skills when deleting current preset", async () => {
     mocks.pathname = "/presets/p1";
-    const node = mount(<Sidebar />);
+    const node = mount(<Sidebar onSearch={() => {}} />);
 
     const coreBtn = Array.from(node.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Core")
@@ -153,13 +153,15 @@ describe("Sidebar preset routing and mutual exclusion", () => {
         has_path_override: false,
         project_relative_skills_dir: null,
         has_project_path_override: false,
+        also_reads: [],
+        read_by: [],
         category: "coding",
         icon: null,
       },
     ] as never;
     appContextValue.agentDiskCounts = { codex: 7 };
 
-    const node = mount(<Sidebar />);
+    const node = mount(<Sidebar onSearch={() => {}} />);
     const codexBtn = Array.from(node.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Codex")
     )!;
@@ -170,5 +172,12 @@ describe("Sidebar preset routing and mutual exclusion", () => {
     appContextValue.tools = emptyTools;
     appContextValue.agentDiskCounts = {};
     getItemSpy.mockRestore();
+  });
+
+  it("opens search from the title button", () => {
+    const onSearch = vi.fn();
+    const node = mount(<Sidebar onSearch={onSearch} />);
+    act(() => node.querySelector<HTMLButtonElement>('[aria-label="commandPalette.open"]')!.click());
+    expect(onSearch).toHaveBeenCalledOnce();
   });
 });

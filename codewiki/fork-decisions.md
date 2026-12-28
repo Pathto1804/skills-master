@@ -374,3 +374,106 @@
   4. **来源差异一键编辑直达（`SkillSourceDiffViewer.tsx` / `SkillDetailPanel.tsx`）**：文本且未删除的文件卡片头右侧提供 `Pencil` + 文字「编辑」按钮，点击经 `onEditFile` 打开 `SkillEditorWorkbench`；非全展开文件头改为外层 `div`，左侧折叠触发区为 `<button aria-expanded>`、右侧编辑按钮独立，避免非法按钮嵌套。
   5. **测试与文档**：更新 `SkillSourceDiffViewer.test.tsx`（受控布局隐藏本地工具条、Split 列头、独立编辑按钮与无嵌套）与 `SkillDetailPanel.test.tsx`（顶栏合并/并排切换、带文字属性栏按钮、workspace_diff 列头透传、来源 Diff 编辑直达工作台）；同步 `codewiki/modules.md`。
 - **影响文件**：`src/index.css`、`src/components/{DocumentDiffViewer,SkillLocalDiffEditor,SkillSourceDiffViewer,SkillDetailPanel}.tsx`、`src/components/{SkillSourceDiffViewer,SkillDetailPanel}.test.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-025] 2026-12-28 — 选择性跟进上游 v1.46.0–v1.50.0 P0 兼容性与基础修复
+
+- **状态**：`accepted`（`feat/upstream-p0-compat` 分支）
+- **背景**：上游 `xingkongliang/skills-manager` 已演进至 `v1.51.0`（60 commits，与 Fork 存在 64 个双向修改文件），直接全量 merge 冲突面大且与 Fork 已有的 Phase 1/2 合并引擎（`[Fork-020]`–`[Fork-022]`）及 CM6 编辑工作台（`[Fork-023]`–`[Fork-024]`）重叠。
+- **决策**：优先以低冲突 cherry-pick/patch 方式吸收 P0 兼容性与正确性修复，跳过与 Fork 定位冲突的 `README*` 改动：
+  1. **Frontmatter 行边界与 UTF-8 BOM（上游 `#791`）**：`skill_metadata.rs` 保留 Fork `validate_frontmatter` 语义，剥离 `\u{feff}` 并以独立 `---` 行结束；同步 `SkillMarkdown.tsx` 预览剥离规则。
+  2. **新 Agent 与检测修复（上游 `#726`/`#747`/`#753`/`#796`/`#789`）**：`ToolAdapter` 新增 `additional_detect_dirs` 支持仅 CLI 安装的 Antigravity 检测；Cursor/grok 显示名更新为 `Grok Build` / `Grok Build CLI`；新增 `Freebuff CLI`、`CodeArts Doer`、`Rovo CLI` 适配器（含 `freebuff.png` 图标与无默认项目目录的 `projects.rs` 护栏）。
+  3. **SQLite Schema 同步至 `v10`（上游 `#736`）**：`migrations.rs` 沿用上游 `LATEST_VERSION = 10` 并新增 `skill_notes` 表（无外键以跨越 reindex/restore 保留本地备注），避免与上游 `v1.46+` 共存时触发 `legacy_migration.rs` 版本超限拒绝；UI/CLI 备注读写留作后续增量批次。
+  4. **macOS 标题栏与字体间距（上游 `#800`/`#739`）**：`Layout.tsx` 改用 `data-tauri-drag-region` 并移除 `useDragWindow.ts`；`tailwind.config.js` 优化 macOS 西里尔字母字体回退顺序。
+  5. **未纳入本批项**：`@tauri-apps/cli 2.13.1`（`#748`）与 Linux `open = "5"`（`#750`）因涉及 lockfile / 17 文件跨平台改动，留待单独分支处理；`skills/manage-skills/SKILL.md` 保留 Fork `skills-master-cli` 命名。
+- **影响文件**：`src-tauri/src/core/{skill_metadata,tool_adapters,scanner,migrations}.rs`、`src-tauri/src/commands/projects.rs`、`src/components/{SkillMarkdown,Layout}.tsx`、`src/components/SkillMarkdown.test.tsx`、`src/hooks/useDragWindow.ts`（删除）、`src/lib/agentIcons.ts`、`public/agent-icons/freebuff.png`、`tailwind.config.js`、`skills/manage-skills/SKILL.md`、`AGENTS.md`、`codewiki/{data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-026] 2026-12-28 — 跟进上游 P1：多 Skill bundle `children` 暴露与本机备注 UI/CLI
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支，分两笔原子提交落地）
+- **背景**：在 `[Fork-025]` 完成 P0 兼容修复与 Schema v10 `skill_notes` 建表后，需跟进两项低冲突、高价值的日常体验能力：多 Skill bundle 子技能检索（上游 `#795`）与本机单行备注读写（上游 `#736` 及 `#782` / `#813` 中仅与备注展示相关的 UI 精选）。
+- **决策**：
+  1. **Batch 1 — 多 Skill bundle `children` 暴露与搜索（上游 `47e86f1`, `#795`）**：
+     - `scanner::RECURSIVE_SCAN_SKIP_DIRS` 提升为 `pub const`，供 CLI 复用跳过规则（`.hub` / `.git` / `node_modules`）。
+     - `skills-master-cli` 新增 `bundle_children(root)`（`WalkDir::min_depth(1)`，不跟随 symlink），结果排序去重写入 `SkillSummary.children`（空列表省略）；`list_skills_filtered` 的 `--query` 同步匹配 `children`，并更新 `--help` 文档与单元测试。
+  2. **Batch 2 — Skill 本地备注 UI + CLI `skills note`（上游 `4ee29a7` `#736` + 精选 `#782`/`#813`）**：
+     - 保持 `LATEST_VERSION = 10` 不变；`SkillStore` 新增 `get_notes_map` / `get_note_for_skill` / `normalize_note`（换行转空格并 trim）/ `set_note_for_skill`（空串删行）。备注严格为本机数据，**不写入 `SKILL.md`、`.skills-manager/` 元数据或 Git 备份**，可在 reindex / 更新 / restore 中保留，仅在 `delete_managed_skills_by_ids` 中随技能删除而清理。
+     - `ManagedSkillDto` 与 `SkillDetail` 新增 `note: String`，新增 IPC `set_skill_note` 并在 `lib.rs` 注册；`skills-master-cli` 新增 `skills note <skill> [text] [--dry-run]`（输出 `NoteReport`）及 `skills/manage-skills/SKILL.md` 文档章节。
+     - 前端新增 `SkillNoteEditor`（支持 Enter/blur 提交、Escape 取消、IME 组合键保护）与 `useSkillDetailActions.handleSaveNote`，使 `MySkills`、`PresetDetail`、`WorkspaceView` 的 `SkillDetailPanel` 统一支持备注编辑（保留 Fork 的 `customizedBadge` 与 CM6 工作台，并展示 `mySkills.noteLocalOnly` 提示）。
+     - `MySkills.tsx` 仅吸收 `#782`/`#813` 的备注交互精选：搜索匹配 `skill.note`、列表视图优先展示备注并悬停显示原描述、网格/列表 `CardActionMenu` 增加「编辑备注…」入口、网格仅在存在备注或正在编辑时渲染 `SkillNoteEditor` 避免悬停跳动、列表编辑时行内替换描述区域。**未引入** `#782` 的 `heldOrder` 预设拖拽锁定与 `#813` 的 `FilterMenu` / `useSessionState` / 移除 `ChannelPills` & `SourcePicker`。
+- **影响文件**：`src-tauri/src/core/{scanner,skill_store,sync_metadata}.rs`、`src-tauri/src/commands/skills.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/tauri.ts`、`src/hooks/useSkillDetailActions.tsx`、`src/components/{SkillNoteEditor,SkillDetailPanel}.tsx`、`src/components/SkillNoteEditor.test.tsx`、`src/views/{MySkills,PresetDetail,WorkspaceView}.tsx`、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、相关 `ManagedSkill` 测试夹具与 `codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-027] 2026-12-28 — 跟进上游 P1：共享目录只读展示、`new_in_repo` 与启动更新去重
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支，分批原子提交落地）
+- **背景**：继续吸收上游 `v1.46.0–v1.51.0` 中与 Fork 架构正交的高价值修复与只读提示能力，同时严格保留 Fork 的 `ProxyConfig` 三态代理、`BatchImportDialog` 策展侧栏及 `AppContext.agentDiskCounts` 共享计数设计。
+- **决策**：
+  1. **Batch 3 — 共享目录只读展示 + 轻量 `compute_read_by` + OpenCode 扫描（上游 `dfe7c7f` `#785` + `e846f3d` `#698`）**：
+     - `opencode.additional_scan_dirs` 新增 `".agents/skills"`；`ToolAdapter::also_reads()` 通过 `dunce::canonicalize` 排除自身 `skills_dir` 并去重。
+     - `ToolInfo` / `ToolInfoDto` 新增 `also_reads` 与轻量只读 `compute_read_by`（仅在 `Settings` 卡片与 CLI `agents list` 展示；**暂缓**上游 `#772` 的卸载拒绝与 `--shared` 参数）。
+     - `ProjectSkillInfo.shared_from` 标记来自其他可读目录的技能；`get_global_local_skills` 新增 `own_only: Option<bool>`，`AppContext.refreshAgentDiskCounts` 固定传 `ownOnly = true` 以避免总览/侧栏重复扫描并排除共享目录计数。
+     - `WorkspaceView` 拆分 `localSkills` 与 `sharedSkills`：头部展示 `also_reads` 目录胶囊并支持来源筛选（联动 `useMultiSelect` `filterSignal`），外部技能渲染为虚线只读卡片且不进入统计/多选/批量操作，点击跳转所属 Agent。
+  2. **Batch 4 — 仓库新增 `new_in_repo`（上游 `d8357ea` `#771`）+ 启动更新去重（上游 `c907d45`）**：
+     - 跳过 `#655`（`source_gone` 已存在于 Fork）。
+     - `skill_metadata::SKILL_DIR_MARKERS` 改为 `pub(crate) const`；`git_fetcher::unchanged_subtrees` 升级为 `compare_subtrees` 并**保留 `proxy: &ProxyConfig` 与 `skills-master-subtree-` 临时目录前缀**；`note_before_update` 在 `RepoLock` 外执行网络比对，仅在写入 `new_repo_skills` 设置时加锁。
+     - 新增 `commands/new_repo_skills.rs`（`get_new_repo_skills`、`dismiss_new_repo_skills`）并接入 `check_skill_update_internal_with_remote`、`update_git_skill_internal` 与 CLI `skills check`（`new_in_repo`）。
+     - 前端新增 `NewRepoSkillsNotice`、`gitPreview.ts` 与 `gitRepoLabel`；`InstallSkills` 接收 `location.state.gitPreview` 并在保留右侧策展栏的 `BatchImportDialog` 中通过 `initialSelectedPaths` 预勾并置顶新增项。
+     - `AppContext.tsx` 应用 `c907d45`：将启动技能更新轮次的 `autoCheckInFlightRef` 替换为单次闩锁 `skillUpdateCheckedRef`，并为自动更新 Toast（含 Fork 的 `skipped_customized`）绑定固定 ID 防止重复堆叠。
+- **影响文件**：`src-tauri/src/core/{tool_adapters,tool_service,project_scanner,skill_metadata,git_fetcher}.rs`、`src-tauri/src/commands/{mod,tools,agent_workspace,projects,new_repo_skills,skills}.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/{tauri,sharedFolders,gitPreview,skillSource}.ts`、`src/lib/gitPreview.test.ts`、`src/utils.ts`、`src/context/AppContext.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.test.tsx`、`src/views/{Settings,WorkspaceView,MySkills,InstallSkills}.tsx`、`src/views/MySkills.sourceGone.test.tsx`、相关 `ToolInfo` 测试夹具、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-028] 2026-12-28 — 跟进上游 P1：历史 Git 仓库列表、批量导入细节优化与装完即添加到 Agent
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支）
+- **背景**：继续吸收上游 `v1.50.0–v1.51.0` 中改善安装闭环的两项功能（`#786` 历史 Git 仓库列表、`#814` 装完即添加到 Agent），并落实 Batch 3–4 审查修复（`ownerOf` 大小写与可用性守卫、`previewSelections` 精确 `rel_path` 匹配）。
+- **决策**：
+  1. **Batch 3–4 审查修复（`03d9360`）**：`WorkspaceView.normalizeDir` 增加 `.toLowerCase()`、`ownerOf` 仅匹配 `installed && enabled` 且优先 `is_custom`；`previewSelections` 仅剥离 `only` 侧的 `^skills?/` 前缀并与 `skill.rel_path` 精确比对，`BatchImportDialog` 直接复用该纯函数。
+  2. **Batch 5 — Git 安装页历史仓库（上游 `6b57580`, `#786`）+ `BatchImportDialog` 增强**：
+     - `gitPreview.ts` 新增 `installedRepos(managedSkills)`（复用 `buildSourceGroups`，仅含不含凭据的 `label`、可用 URL 及已安装数量）；`InstallSkills` 在 Git 卡片下渲染历史仓库胶囊，点击直接拉起预览。
+     - `BatchImportDialog` 保持单列布局与右侧策展侧栏不变：`FILTER_THRESHOLD` 由 `6` 降至 `4`；默认排序未安装项在 `already_installed` 之前；筛选列表存在未安装项时，「全选」仅勾选未安装项（全部已安装时保留全选重装行为）。
+  3. **Batch 6 — 装完即添加到 Agent（上游 `1df3a23`, `#814`）**：
+     - `install_from_skillssh` 返回 `Result<String, AppError>`（已安装技能 ID）；`confirm_git_install` / `confirm_local_batch_import` 维持返回 `BatchInstallSummary`（已含 `installed_skill_ids` 与 `deployed_count`）。
+     - 新增 `src/lib/lastAgents.ts`（独立键名 `skills-master.lastAgents` 满足 `[Fork-004]` 共存隔离）与 `src/lib/deployMissing.ts`；`AppContext` 新增 `skillsToDeploy` 状态。
+     - `BatchSyncAgentDialog` 保留默认双模式，新增可选 `initialAgents`、`deployOnly`、`title`、`description`、`applyLabel`；新增 `DeployInstalledDialog` 并挂载于 `App.tsx`。
+     - `InstallSkills` 在市场安装、单本地/压缩包安装及 `deployed_count === 0` 的批量导入成功 Toast 中提供「添加到 Agent」主按钮；市场卡片已安装项改为可点击 `+ Agent` 按钮。文案统一归入 `install.addToAgents.*`。
+- **影响文件**：`src-tauri/src/commands/skills.rs`、`src/lib/{tauri,gitPreview,lastAgents,deployMissing}.ts`、`src/lib/gitPreview.test.ts`、`src/context/AppContext.tsx`、`src/App.tsx`、`src/components/{BatchImportDialog,BatchSyncAgentDialog,DeployInstalledDialog}.tsx`、`src/components/{BatchImportDialog,DeployInstalledDialog}.test.tsx`、`src/views/{InstallSkills,InstallSkills.test}.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-029] 2026-12-28 — 跟进上游 P2（Batch 1–3）：手动备份补打标签、命令面板与工作区降噪、卡片 Agent 点阵弹窗切换
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支）
+- **背景**：继续吸收上游 `v1.50.0–v1.51.0` 中修复备份历史缺失与提升日常导航/部署操作效率的三批改动。
+- **决策**：
+  1. **Batch 1 — 手动备份强制补打快照 tag（上游 `ae9670b`, `#758`）**：
+     - 保留 Fork 统一系统 git 引擎、`ProxyConfig` 与 `RepoLock`。
+     - `core/git_backup.rs` 新增 `delete_snapshot_tag_unlocked(skills_dir, tag)`；`commands/git_backup.rs` 在 `run_sync_blocking` 中引入 `only_tag = !needs_push && status.upstream_health == "healthy" && status.current_snapshot_tag.is_none()`，推送成功后再写入 `snapshot_tag = Some(tag)`，失败且 `only_tag` 时删除本地未推送 tag 防止下次同步误跳过。
+     - 同步移植上游 3 个单测（并发竞态重试测试以 `#[cfg(unix)]` 保护）。
+  2. **Batch 2 — 命令面板搜 Agent/备份、侧栏搜索图标与工作区降噪（上游 `a59b4c6`, `#815`）**：
+     - `platform.ts` 新增 `MOD_KEY`；`Layout.tsx` 托管 `paletteOpen` 并为滚动区域补充 `data-page`；`Sidebar.tsx` 标题旁新增搜索图标按钮（`${MOD_KEY}K` 提示），保留 `agentDiskCounts` 与 `tool_order`。
+     - `CommandPalette.tsx` 改为受控 `open`/`onOpenChange`，监听 `document` 且 `Escape` 调用 `e.stopPropagation()`；新增 `agent` 分组（仅 `installed && enabled`）与 `all-agents`/`backup` 动作；**Agent 路由按 `category` 分流至 `/lobster-workspace/:key` 或 `/global-workspace/:key`，Preset 保持复数 `/presets/:id`**；技能搜索保持名称优先排序并继续匹配 `description` 与 Fork 的 `note`。
+     - `WorkspaceView.tsx` 与 `ProjectDetail.tsx` 对正常状态（已托管且 `in_sync` / 项目 `in_sync`）省略状态胶囊，网格卡片动作浮于标题右侧 hover 显示；`WorkspaceView` 托管技能移除图标改用 `Unlink`（中性 hover）以区分本地删除 `Trash2`。
+  3. **Batch 3 — 卡片仅显示已装 Agent + 点 `+` 弹窗切换（上游 `0a0d004`, `#806` 前半）**：
+     - 新增 `src/hooks/usePopover.ts`（依赖 `Layout` 的 `[data-page]` 计算视口翻转、`IS_MACOS` 28px 顶栏留空、`covered` 让权与 `Escape` 防冒泡）。
+     - `AgentToggleSection.tsx` 导出 `AgentToggleRow`（保持原 `enabled` + `showPendingSync` 签名，未同步 #761）。
+     - 新增 `src/components/AgentDots.tsx` 与 `src/lib/agentDots.ts`（含 `skillAgentDots` 与 `projectAgentDots` 辅助，保留不可用/孤儿目标琥珀色边框标记）并删除旧 `SyncDots.tsx` / `ProjectAgentDots.tsx`；迁移 `MySkills`、`PresetDetail`、`ProjectDetail`，弹窗打开时抬升卡片 `z-30` 并移除 `ProjectDetail` 网格卡片的 `overflow-hidden` 防裁剪。
+     - `scripts/check-ui-spec.mjs` 的 `AGENT_ICON_CELLS` 替换为 `src/components/AgentDots.tsx`；清理 5 份 locale 中已废弃的 `targetClick*` / `agentClick*` 键。
+  4. **Batch 4 — 筛选栏收拢、运行期记忆、`HeldBackDialog` 与两行描述（上游 `fd41577` `#802` + `5c017e8` `#813` 裁剪）**：
+     - `commands/skills.rs` 与 `lib/tauri.ts` 将 `BatchUpdateSkillsResult.held_back` 升级为 `held_back_ids: Vec<String>`（完整保留 `skipped_customized`）。
+     - 新增 `useSessionState.ts`、`FilterMenu.tsx`（收拢 Channel + Source，**保留独立 `PresetPicker`**）、`HeldBackDialog.tsx`、`utils.ts:keepAvailable`；`skillChannels.ts` 改为 `channelCandidates`；`useRowOverflow.ts` 与 `TagFilterPills.tsx` 改为单行 `[data-foldable]` 折叠；`usePopover.ts` 在无 `[data-page]` 时回退 `document.body`；删除旧 `ChannelPills`、`SourcePicker`、`useRowOverflow.test.ts`。
+     - `AppContext.tsx` 新增 `heldBackIds` / `setHeldBackIds` 与 `openLibrary`（清空 `LIBRARY_FILTERS`），`tray-open-updates` 与自动更新 `held_back_ids` 通知跳转时重置筛选并弹出 `HeldBackDialog`；完整保留 `AUTO_UPDATE_SKIPPED_CUSTOMIZED_TOAST_ID`。
+     - `MySkills.tsx` 筛选迁至 `useSessionState`（`filters:library:`），单行紧凑布局：`FilterMenu` + 独立 `PresetPicker` + 条件 `updatesOnly` + 保留条件 `customizedOnly` + 单行 `TagFilterPills`；多选工具栏将「批量更新」提至主操作区；网格描述改为 `line-clamp-2`；`HeldBackDialog` 以 `covered={pendingRemoval !== null || customizedUpdateConfirm !== null}` 防止底层误关并复用 `handleRefreshSkill`。
+     - `AddSkillsSheet.tsx` 将 `ChannelPills` + `SourcePicker` 收拢为 `FilterMenu`，保留 `PresetPicker` 与 `TagFilterPills`。
+     - 清理 `es`/`ko`/`zh-TW` 中已废弃的 `batchHeldBack` / `showAll` / `foldedSelected` 键。
+  5. **Batch 5 — `PresetBar` / `PresetMenu` 逻辑计数统一与点击菜单防误触（上游 `0a0d004` `#806` 后半强裁剪）**：
+     - 严禁照搬上游 `usePresetActions.tsx` / `usePresetAdd.tsx`（与 `[Fork-011]` 重叠保护冲突），严禁改动 `ProjectDetail.tsx` 目标 Agent 胶囊栏。
+     - `src/lib/presetStatus.ts` 将 `computePresetStatus` 默认粒度切至 `"logical-skill"` 并新增 `presetStatusText`；抽离 `src/hooks/usePresetMembership.ts` 统一托管 add/remove、`planProtectedPresetUndeploy` 重叠保护与 `confirmRemove`。
+     - `PresetBar.tsx` 改为点击胶囊打开 `usePopover` 菜单（显示逻辑计数状态 + 显式「添加 / 添加剩余 / 移除」菜单项），消除误触即卸载。
+     - 新增轻量 `src/components/PresetMenu.tsx` 用于 `WorkspaceView`「所有 Agent」总览页标题右侧；单 Agent 页与项目页保留升级后的 `PresetBar`。
+- **影响文件**：`src-tauri/src/commands/skills.rs`、`src/lib/{tauri,platform,agentDots,skillChannels,skillChannels.test,presetStatus}.ts`、`src/utils.ts`、`src/hooks/{usePopover,useSessionState,useRowOverflow,usePresetMembership}.ts`、`src/context/AppContext.tsx`、`src/components/{CommandPalette,CommandPalette.test,Layout,Sidebar,Sidebar.test,AgentDots,AgentDots.test,AgentToggleSection,FilterMenu,FilterMenu.test,HeldBackDialog,HeldBackDialog.test,AddSkillsSheet,TagFilterPills,TagFilterPills.test,PresetBar,PresetBar.test,PresetMenu}.tsx`（删除 `SyncDots`、`ProjectAgentDots`、`ChannelPills`、`SourcePicker` 及其测试）、`src/views/{WorkspaceView,WorkspaceView.test,MySkills,MySkills.test,PresetDetail,ProjectDetail}.tsx`、`scripts/check-ui-spec.mjs`、`src/i18n/{en,zh,es,ko,zh-TW}.json`、`codewiki/{modules,fork-decisions}.md`。

@@ -5,6 +5,7 @@ import { ThemeProvider, useThemeContext } from "./context/ThemeContext";
 import { HelpDialog } from "./components/HelpDialog";
 import { CloseActionGuard } from "./components/CloseActionGuard";
 import { FirstRunRestoreDialog } from "./components/FirstRunRestoreDialog";
+import { DeployInstalledDialog } from "./components/DeployInstalledDialog";
 import { WhatsNewOnUpdate } from "./components/WhatsNewDialog";
 import { Layout } from "./components/Layout";
 import { Dashboard } from "./views/Dashboard";
@@ -57,6 +58,7 @@ function App() {
           <HelpDialog />
           <CloseActionGuard />
           <FirstRunRestoreDialog />
+          <DeployInstalledDialog />
           <WhatsNewOnUpdate />
         </BrowserRouter>
         <ThemedToaster />

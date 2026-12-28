@@ -43,7 +43,8 @@ import { getErrorMessage } from "../lib/error";
 import { normalizeSkillSearch, skillSearchMatches } from "../lib/skillSearch";
 import { getTagColor } from "../lib/skillTags";
 import { AgentIcon } from "../components/AgentIcon";
-import { SyncDots } from "../components/SyncDots";
+import { AgentDots } from "../components/AgentDots";
+import { skillAgentDots } from "../lib/agentDots";
 import { SortableSkillItem } from "../components/SortableSkillItem";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
 import { AddSkillsToPresetSheet } from "../components/AddSkillsToPresetSheet";
@@ -88,6 +89,7 @@ export function PresetDetail() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [removingSkillId, setRemovingSkillId] = useState<string | null>(null);
   const [togglingTarget, setTogglingTarget] = useState<{ skillId: string; tool: string } | null>(null);
+  const [agentsSkillId, setAgentsSkillId] = useState<string | null>(null);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [mergeReviewSkillId, setMergeReviewSkillId] = useState<string | null>(null);
 
@@ -108,6 +110,7 @@ export function PresetDetail() {
     handleDetachSource,
     handleAddTag,
     handleRemoveTag,
+    handleSaveNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,
@@ -550,7 +553,10 @@ export function PresetDetail() {
                     >
                       {(dragHandle) => (
                         <div
-                          className="app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover"
+                          className={cn(
+                            "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                            agentsSkillId === skill.id && "z-30"
+                          )}
                           onClick={() => openSkillDetailById(skill.id)}
                         >
                           <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-1.5">
@@ -618,12 +624,12 @@ export function PresetDetail() {
                               {sourceIcon(skill.source_type)}
                               {sourceTypeLabel(skill)}
                             </span>
-                            <SyncDots
+                            <AgentDots
                               className="shrink-0"
-                              skill={skill}
-                              tools={tools}
+                              agents={skillAgentDots(skill, tools)}
                               limit={6}
                               onToggle={(tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)}
+                              onOpenChange={(open) => setAgentsSkillId(open ? skill.id : null)}
                               pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
                             />
                           </div>
@@ -643,7 +649,10 @@ export function PresetDetail() {
                   >
                     {(dragHandle) => (
                       <div
-                        className="app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover"
+                        className={cn(
+                          "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                          agentsSkillId === skill.id && "z-30"
+                        )}
                         onClick={() => openSkillDetailById(skill.id)}
                       >
                         <div className="relative flex h-4 w-4 shrink-0 items-center justify-center">
@@ -686,12 +695,12 @@ export function PresetDetail() {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2.5">
-                          <SyncDots
-                            skill={skill}
-                            tools={tools}
+                          <AgentDots
+                            agents={skillAgentDots(skill, tools)}
                             limit={6}
                             size="sm"
                             onToggle={(tool, enabled) => handleToggleSkillTarget(skill, tool, enabled)}
+                            onOpenChange={(open) => setAgentsSkillId(open ? skill.id : null)}
                             pendingKey={togglingTarget?.skillId === skill.id ? togglingTarget.tool : null}
                           />
                           <span className="inline-flex items-center gap-1 text-[13px] text-muted">
@@ -752,6 +761,7 @@ export function PresetDetail() {
         allTags={allTags}
         onAddTag={selectedSkill ? (tag) => handleAddTag(selectedSkill, tag) : undefined}
         onRemoveTag={selectedSkill ? (tag) => { void handleRemoveTag(selectedSkill, tag); } : undefined}
+        onSaveNote={selectedSkill ? (value) => { void handleSaveNote(selectedSkill, value); } : undefined}
       />
 
       <ConfirmDialog

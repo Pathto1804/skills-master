@@ -57,7 +57,7 @@ Repository guidance for developing and maintaining **Skills Master** (Fork SemVe
 | `src-tauri/src/bin/skills-master-cli.rs` | `skills-master-cli` (`repo`, `agents`/`tools`, `skills`, `presets`/`scenarios`, `git`, `projects`, `--json`, `--skills-root`) |
 | `src-tauri/src/commands/` | Tauri IPC command layer (`skills.rs`, `sync.rs`, `presets.rs`, `projects.rs`, `tools.rs`, `agent_workspace.rs`, `scan.rs`, `browse.rs`, `git_backup.rs`, `settings.rs`) |
 | `src-tauri/src/core/app_state.rs` | Startup initialization (`initialize_store` / `initialize_cli_store`): repo check, DB open/migration, legacy tool-key migration, repo-move repointing, metadata reindex, startup sync |
-| `src-tauri/src/core/skill_store.rs` & `migrations.rs` | SQLite access (`WAL`, foreign keys, `5s` busy timeout) and schema migrations (`LATEST_VERSION = 9`), AES-256-GCM encryption for sensitive settings |
+| `src-tauri/src/core/skill_store.rs` & `migrations.rs` | SQLite access (`WAL`, foreign keys, `5s` busy timeout) and schema migrations (`LATEST_VERSION = 10`), AES-256-GCM encryption for sensitive settings |
 | `src-tauri/src/core/central_repo.rs` | Central repo resolution (`repo-config.json`), pending repo moves, startup warnings/error stash |
 | `src-tauri/src/core/sync_metadata.rs` | `.skills-manager/` file-based metadata (`schema.json`, `skills/`, `scenarios/`) used as the portable source of truth across Git backup and startup reindex |
 | `src-tauri/src/core/sync_engine.rs` | Filesystem deployment (`symlink`/Windows junction or `copy`), overlap guard (`ensure_dst_not_inside_src`), ownership/conflict checks (`ReplacePolicy`) |
@@ -101,7 +101,7 @@ Repository guidance for developing and maintaining **Skills Master** (Fork SemVe
      | Version Surface | Current / Range | Owner | Files & Governance Rule |
      |---|---|---|---|
      | App & CLI Version | `0.1.0+` | Fork | Synchronized across `package.json`, `package-lock.json` (root + `packages[""]`), `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, `CHANGELOG-zh.md`, and `skills-master-cli --version` (`CARGO_PKG_VERSION`). |
-     | SQLite Schema | `LATEST_VERSION = 9` | Upstream-shared | `src-tauri/src/core/migrations.rs`. Fork must NOT increment independently; `legacy_migration.rs` rejects legacy DBs with `user_version > LATEST_VERSION` and strips `whats_new_seen_version`. |
+     | SQLite Schema | `LATEST_VERSION = 10` | Upstream-shared | `src-tauri/src/core/migrations.rs` (synced from upstream `v1.46.0` adding `skill_notes`). Fork must NOT increment independently; `legacy_migration.rs` rejects legacy DBs with `user_version > LATEST_VERSION` and strips `whats_new_seen_version`. |
      | Metadata & Merge Protocol | `SCHEMA_VERSION = 1`, `APP_MIN_VERSION = "2.0.0"`, `MERGE_PROTOCOL_VERSION = 2` | Upstream-shared | `src-tauri/src/core/sync_metadata.rs`, `src-tauri/src/core/merge/protocol.rs`. Fork must NOT alter; never compare `APP_MIN_VERSION` against Fork `0.x` app versions. |
      | Upstream Sync Baseline | `v1.45.0` | Fork-tracked | Recorded in `AGENTS.md` header and recorded as `Synced upstream Skills Manager vA.B.C` in the next Fork release's `Developer & Governance` section. |
    - **Independent Fork SemVer (`0.1.0+`)**: Fork versioning is decoupled from upstream and starts at `0.1.0` (`MAJOR.MINOR.PATCH` only; no `-beta`/`-rc` pre-release suffixes because frontend `compareVersions` expects numeric segments; respect Windows MSI limits `255.255.65535`).

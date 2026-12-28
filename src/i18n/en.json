@@ -55,9 +55,11 @@
     }
   },
   "commandPalette": {
-    "placeholder": "Jump to skill, preset, project, action…",
+    "open": "Search and jump",
+    "placeholder": "Jump to skill, agent, preset, project, action…",
     "empty": "No matches. Try a different query.",
     "skills": "Skills",
+    "agents": "Agents",
     "presets": "Presets",
     "projects": "Projects",
     "actions": "Actions",
@@ -278,8 +280,6 @@
     "unsyncNothingToDo": "This skill is not synced to any agent yet",
     "syncCompleted": "{{name}} synced to {{count}} agents",
     "unsyncCompleted": "{{name}} unsynced from {{count}} agents",
-    "targetClickInstall": "Click to install",
-    "targetClickUninstall": "Click to uninstall",
     "targetInstalled": "{{name}} installed to {{agent}}",
     "targetUninstalled": "{{name}} uninstalled from {{agent}}",
     "deployedStatus": "Deployed to at least one agent",
@@ -438,11 +438,23 @@
       "savedAsPreset": "Created Preset \"{{name}}\" with {{count}} skill(s)",
       "updateGroup": "Update group ({{count}})"
     },
-    "sourcePicker": {
-      "label": "Source",
-      "clear": "Clear source filter",
+    "filterMenu": {
+      "label": "Filter",
+      "clear": "Clear filters",
+      "channel": "Channel",
+      "source": "Source",
       "unknownSource": "Unclassified"
     },
+    "updatesOnly": "Updates ({{count}})",
+    "heldBack": {
+      "title": "{{count}} skill(s) need confirmation",
+      "description": "Updating these would remove or overwrite files, so the batch update left them alone. Update each one to review.",
+      "update": "Update…",
+      "view": "Review"
+    },
+    "notePlaceholder": "Add a note…",
+    "editNote": "Edit note…",
+    "noteLocalOnly": "Notes stay on this device; they are not included in the Git backup.",
     "tags": {
       "filter": "Tags",
       "allTags": "All Tags",
@@ -454,9 +466,9 @@
       "renameTag": "Rename tag",
       "deleteTag": "Delete tag",
       "tagName": "Tag name",
-      "showAll": "Show all {{count}}",
+      "more": "+{{count}} more",
+      "moreSelected": "{{count}} selected",
       "showFewer": "Show fewer",
-      "foldedSelected": "({{count}} selected)",
       "manageHint": "Right-click to rename or delete",
       "tagRenamed": "Tag renamed",
       "tagDeleted": "Tag deleted",
@@ -468,6 +480,11 @@
     "notShownCount": "({{count}} not shown)",
     "selectHint": "Click skills to select",
     "batchUpdate": "Update {{count}}",
+    "newRepoSkills": {
+      "message": "{{repo}} added {{count}} Skill(s): {{names}}",
+      "choose": "Choose…",
+      "dismiss": "Dismiss"
+    },
     "batchUpdated": "{{count}} skills refreshed",
     "batchSourceGone": "{{count}} skills removed upstream; local copies kept",
     "batchAlreadyUpToDate": "{{count}} skills already up to date",
@@ -498,7 +515,6 @@
       "clickToRemove": "Click to mark for removal",
       "undoRemove": "Click to keep this tag"
     },
-    "batchHeldBack": "{{count}} skill(s) were left alone — updating them would remove files ({{names}}). Update them one at a time to see what.",
     "batchSkippedCustomized": "Skipped {{count}} customized skill(s) ({{names}}) to protect local edits.",
     "customizedBadge": "Customized",
     "batchManagePresets": "Presets ({{count}})",
@@ -715,6 +731,15 @@
       "timeout": "Installation timed out — check your network",
       "view": "View"
     },
+    "addToAgents": {
+      "title": "Add {{count}} skills to agents",
+      "titleSingle": "Add {{name}} to agents",
+      "description": "Pick the agents that should use these skills.",
+      "lastUsed": "Last time's agents are checked. Change them if you like.",
+      "short": "Agent",
+      "action": "Add to Agents",
+      "apply": "Add"
+    },
     "local": {
       "title": "Import a local skill source",
       "description": "Choose a folder that contains `SKILL.md`, or import a `.zip` or `.skill` package.",
@@ -732,6 +757,7 @@
     "gitDesc": "Enter a public or private Git repository URL. For private repos, ensure SSH keys are configured.",
     "repoUrl": "Repository URL",
     "repoUrlPlaceholder": "https://github.com/user/repo.git or git@github.com...",
+    "knownRepos": "Pick more from a repository you installed from",
     "gitAlreadyInstalled": "\"{{name}}\" is already installed. Reinstalling will update it.",
     "onlyThisContributor": "Only this contributor",
     "installClone": "Clone & Preview",
@@ -846,6 +872,8 @@
     "projectSkillsPathValue": "Project path: {{path}}",
     "projectSkillsPathDefault": "Project path: {{path}} (default)",
     "projectSkillsPathEmpty": "Project path: not set",
+    "alsoReads": "Also reads {{paths}}",
+    "readBy": "Read by {{agents}}",
     "projectAgentSupported": "Project workspace supported",
     "pathSaved": "Agent path updated",
     "pathReset": "Agent path reset to default",
@@ -1080,7 +1108,12 @@
     "goToSettings": "Settings",
     "expandAll": "Show all",
     "collapse": "Collapse",
-    "expand": "Expand"
+    "expand": "Expand",
+    "agentUnavailable": "Unavailable"
+  },
+  "agentDots": {
+    "choose": "Choose agents",
+    "add": "Add"
   },
   "addFromLibrary": {
     "title": "Add from Library",
@@ -1278,8 +1311,6 @@
     "customAssignment": "{{assigned}} / {{total}} agents",
     "agentAdded": "\"{{name}}\" added to {{agent}}",
     "agentRemoved": "\"{{name}}\" removed from {{agent}}",
-    "agentClickAdd": "Click to add",
-    "agentClickRemove": "Click to remove",
     "agentAddRequiresCenter": "{{agent}} can only be added after this skill is synced to the Skills Center",
     "noSkillsToExport": "No skills available to add to this project",
     "import": "Add",
@@ -1361,7 +1392,17 @@
   "presetBar": {
     "shiftClickHint": "{{name}} · Shift+click to toggle",
     "skillCount": "{{count}} skills",
-    "deactivateConfirm": "Remove all {{count}} installed skills from \"{{name}}\"?"
+    "deactivateConfirm": "Remove all {{count}} installed skills from \"{{name}}\"?",
+    "menu": "Presets",
+    "add": "Add preset",
+    "addRemaining": "Add remaining",
+    "remove": "Remove preset",
+    "statusActive": "All {{total}} skills added",
+    "statusActiveMany": "All {{total}} skills added across {{agents}} agents",
+    "statusPartial": "{{installed}} of {{total}} skills added",
+    "statusPartialMany": "{{installed}} of {{total}} skills added across {{agents}} agents",
+    "statusInactive": "{{total}} skills not added",
+    "statusInactiveMany": "{{total}} skills not added to {{agents}} agents"
   },
   "lobsterWorkspace": {
     "title": "Lobster Agents",
@@ -1424,7 +1465,16 @@
       "deleteLocalSelected": "Delete {{count}} permanently",
       "deleteLocalBatchConfirm": "Permanently delete {{count}} local skills from {{agent}}? They exist only in this agent’s folder and cannot be recovered.",
       "deletedLocalBatch": "{{count}} local skills deleted",
-      "deleteLocalBatchFailed": "{{count}} local skills failed to delete"
+      "deleteLocalBatchFailed": "{{count}} local skills failed to delete",
+      "sourceLabel": "Source",
+      "sourceAll": "All",
+      "sourceOwn": "Own",
+      "externalDirTooltip": "{{agent}} also reads this folder",
+      "externalDirOwnerTooltip": "{{agent}} also reads this folder, which belongs to {{owner}}. Click to open it.",
+      "externalBadge": "External · {{folder}}",
+      "externalBadgeTooltip": "From {{path}}. Read-only here.",
+      "readOnly": "Read-only",
+      "readOnlyOpen": "Read-only · open {{owner}}"
     }
   },
   "errorBoundary": {

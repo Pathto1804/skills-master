@@ -1071,6 +1071,8 @@ pub fn run() {
             commands::tools::set_custom_tool_icon,
             commands::tools::remove_custom_tool,
             // Skills
+            commands::new_repo_skills::get_new_repo_skills,
+            commands::new_repo_skills::dismiss_new_repo_skills,
             commands::skills::get_managed_skills,
             commands::skills::get_skills_for_preset,
             commands::skills::get_skill_document,
@@ -1106,6 +1108,7 @@ pub fn run() {
             commands::skills::detach_local_skill_source,
             commands::skills::get_all_tags,
             commands::skills::set_skill_tags,
+            commands::skills::set_skill_note,
             commands::skills::batch_edit_skill_tags,
             commands::skills::rename_tag,
             commands::skills::delete_tag,

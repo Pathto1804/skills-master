@@ -17,7 +17,7 @@ export function computePresetStatus(
   skills: ManagedSkill[],
   agentKeys: string[],
   existsInWorkspace: (skill: ManagedSkill, agentKey: string) => boolean,
-  mode: PresetStatusMode = "agent-pair"
+  mode: PresetStatusMode = "logical-skill"
 ): PresetStatusResult {
   const presetSkills = skills.filter((s) => s.preset_ids.includes(preset.id));
   if (presetSkills.length === 0 || agentKeys.length === 0) {
@@ -51,4 +51,30 @@ export function computePresetStatus(
   if (installed === total) return { status: "active", installed, total };
   if (installed === 0) return { status: "inactive", installed, total };
   return { status: "partial", installed, total };
+}
+
+/** Human-readable status sentence for a preset popover or menu row. */
+export function presetStatusText(
+  t: (key: string, params?: Record<string, unknown>) => string,
+  result: PresetStatusResult,
+  agentCount: number
+): string {
+  const many = agentCount > 1;
+  if (result.status === "active") {
+    return t(many ? "presetBar.statusActiveMany" : "presetBar.statusActive", {
+      total: result.total,
+      agents: agentCount,
+    });
+  }
+  if (result.status === "partial") {
+    return t(many ? "presetBar.statusPartialMany" : "presetBar.statusPartial", {
+      installed: result.installed,
+      total: result.total,
+      agents: agentCount,
+    });
+  }
+  return t(many ? "presetBar.statusInactiveMany" : "presetBar.statusInactive", {
+    total: result.total,
+    agents: agentCount,
+  });
 }

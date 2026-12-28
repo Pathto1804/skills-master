@@ -65,6 +65,7 @@ const skill: ManagedSkill = {
   targets: [],
   preset_ids: [],
   tags: [],
+  note: "",
   customized: true,
   has_baseline: true,
 };

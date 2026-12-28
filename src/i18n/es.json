@@ -256,7 +256,6 @@
     "batchEditTags": "Etiquetas ({{count}})",
     "batchEnable": "Habilitar {{count}}",
     "batchEnabled": "{{count}} skills habilitados",
-    "batchHeldBack": "{{count}} skill(s) no se tocaron — actualizarlos eliminaría archivos ({{names}}). Actualízalos uno a la vez para ver qué.",
     "batchSyncAgents": "Sincronizar con agentes ({{count}})",
     "batchSyncDialog": {
       "allSynced": "Cada skill seleccionado ya está en este agente",
@@ -413,8 +412,6 @@
       "tagsUpdated": "Etiquetas actualizadas",
       "untagged": "Sin etiquetas"
     },
-    "targetClickInstall": "Haz clic para instalar",
-    "targetClickUninstall": "Haz clic para desinstalar",
     "targetInstalled": "{{name}} instalado en {{agent}}",
     "targetUninstalled": "{{name}} desinstalado de {{agent}}",
     "title": "Biblioteca",
@@ -894,8 +891,6 @@
     "added": "Proyecto añadido",
     "agentAdded": "«{{name}}» añadido a {{agent}}",
     "agentAddRequiresCenter": "{{agent}} solo se puede añadir después de sincronizar este skill con el Centro de Skills",
-    "agentClickAdd": "Clic para añadir",
-    "agentClickRemove": "Clic para quitar",
     "agentPickerHint": "Los agentes habilitados se muestran primero; los demás permanecen contraídos",
     "agentRemoved": "«{{name}}» eliminado de {{agent}}",
     "alreadyExists": "Ya existe",

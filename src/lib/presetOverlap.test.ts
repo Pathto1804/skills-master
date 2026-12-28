@@ -38,6 +38,7 @@ function makeSkill(id: string, presetIds: string[]): ManagedSkill {
     targets: [],
     preset_ids: presetIds,
     tags: [],
+    note: "",
   };
 }
 

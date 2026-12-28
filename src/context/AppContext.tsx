@@ -1,10 +1,11 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { AppUpdateInfo, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
 import * as api from "../lib/tauri";
 import i18n from "../i18n";
 import { applyTextSize } from "../lib/textScale";
+import { forgetSessionState, LIBRARY_FILTERS } from "../hooks/useSessionState";
 import { toast } from "sonner";
 
 interface AppState {
@@ -17,6 +18,10 @@ interface AppState {
   appError: string | null;
   helpOpen: boolean;
   detailSkillId: string | null;
+  /** Skill ids waiting to be deployed via `DeployInstalledDialog`, or null when closed. */
+  skillsToDeploy: string[] | null;
+  /** Skills a batch update left alone, listed by `HeldBackDialog`. */
+  heldBackIds: string[];
   /** Result of the last app-version check. Notification only: installing an
    *  update is always started by the user from Settings. */
   appUpdate: AppUpdateInfo | null;
@@ -33,6 +38,10 @@ interface AppState {
   closeHelp: () => void;
   openSkillDetailById: (skillId: string) => void;
   closeSkillDetail: () => void;
+  setSkillsToDeploy: (skillIds: string[] | null) => void;
+  setHeldBackIds: Dispatch<SetStateAction<string[]>>;
+  /** Navigate to the library with session filters cleared so target skills are visible. */
+  openLibrary: () => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -40,6 +49,10 @@ const AppContext = createContext<AppState | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const SKILL_UPDATE_TOAST_ID = "skill-update-available";
   const APP_UPDATE_TOAST_ID = "app-update-available";
+  const AUTO_UPDATED_TOAST_ID = "skill-auto-updated";
+  const AUTO_UPDATE_HELD_BACK_TOAST_ID = "skill-auto-update-held-back";
+  const AUTO_UPDATE_SKIPPED_CUSTOMIZED_TOAST_ID = "skill-auto-update-skipped-customized";
+  const AUTO_UPDATE_FAILED_TOAST_ID = "skill-auto-update-failed";
   const [presets, setPresets] = useState<Preset[]>([]);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [managedSkills, setManagedSkills] = useState<ManagedSkill[]>([]);
@@ -49,8 +62,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [appError, setAppError] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailSkillId, setDetailSkillId] = useState<string | null>(null);
+  const [skillsToDeploy, setSkillsToDeploy] = useState<string[] | null>(null);
+  const [heldBackIds, setHeldBackIds] = useState<string[]>([]);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
-  const autoCheckInFlightRef = useRef(false);
+  const skillUpdateCheckedRef = useRef(false);
   const appUpdateCheckedRef = useRef(false);
   const lastUpdateNotificationRef = useRef<string | null>(null);
   const diskCountsRequestRef = useRef(0);
@@ -117,7 +132,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const entries = await Promise.all(
       activeTools.map(async (tool) => {
         try {
-          const skills = await api.getGlobalLocalSkills(tool.key);
+          const skills = await api.getGlobalLocalSkills(tool.key, true);
           return [tool.key, skills.length] as const;
         } catch {
           return [tool.key, null] as const;
@@ -177,13 +192,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     init();
   }, [refreshAppData]);
 
+  const openLibrary = useCallback(() => {
+    forgetSessionState(LIBRARY_FILTERS);
+    setDetailSkillId(null);
+    if (!window.location.pathname.endsWith("/my-skills")) {
+      window.history.pushState(null, "", "/my-skills");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+  }, []);
+
   useEffect(() => {
     const unlistenPromise = listen("tray-open-updates", () => {
-      setDetailSkillId(null);
-      if (!window.location.pathname.endsWith("/my-skills")) {
-        window.history.pushState(null, "", "/my-skills");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      }
+      openLibrary();
     });
 
     return () => {
@@ -193,7 +213,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           console.error("Failed to unlisten tray-open-updates:", error);
         });
     };
-  }, []);
+  }, [openLibrary]);
 
   useEffect(() => {
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -315,16 +335,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Check skill updates on startup (non-blocking, silent). When the user has
   // opted in via the Settings toggle, also apply any available updates.
+  //
+  // Once per process, like the app update check above, and for the same
+  // reason: `refreshAppData` flips `loading` on every file-change event. The
+  // old in-flight guard only blocked overlap, so a busy watcher re-ran the
+  // whole check-and-update round back to back for hours, and its toasts piled
+  // up while the window was hidden (sonner pauses their timers then).
   useEffect(() => {
-    if (loading || managedSkills.length === 0) return;
+    if (loading || managedSkills.length === 0 || skillUpdateCheckedRef.current) return;
     const hasGitSkills = managedSkills.some(
       (s) => s.source_type === "git" || s.source_type === "skillssh"
     );
-    if (!hasGitSkills || autoCheckInFlightRef.current) return;
+    if (!hasGitSkills) return;
 
     // Delay to avoid slowing down initial render
     const timer = setTimeout(() => {
-      autoCheckInFlightRef.current = true;
+      skillUpdateCheckedRef.current = true;
       (async () => {
         try {
           await api.checkAllSkillUpdates(false);
@@ -346,17 +372,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
               skills = await api.getManagedSkills();
               if (result.refreshed > 0) {
                 toast.success(
-                  i18n.t("mySkills.autoUpdated", { count: result.refreshed })
+                  i18n.t("mySkills.autoUpdated", { count: result.refreshed }),
+                  { id: AUTO_UPDATED_TOAST_ID }
                 );
               }
               // Held back rather than applied: updating would have removed
               // files the new version does not have, and nobody was here to ask.
-              if (result.held_back.length > 0) {
+              if (result.held_back_ids.length > 0) {
+                const idsToReview = result.held_back_ids;
                 toast.warning(
-                  i18n.t("mySkills.batchHeldBack", {
-                    count: result.held_back.length,
-                    names: result.held_back.slice(0, 3).join("、"),
-                  })
+                  i18n.t("mySkills.heldBack.title", { count: idsToReview.length }),
+                  {
+                    id: AUTO_UPDATE_HELD_BACK_TOAST_ID,
+                    action: {
+                      label: i18n.t("mySkills.heldBack.view"),
+                      onClick: () => {
+                        setHeldBackIds(idsToReview);
+                        openLibrary();
+                      },
+                    },
+                  }
                 );
               }
               if (result.skipped_customized && result.skipped_customized.length > 0) {
@@ -364,7 +399,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   i18n.t("mySkills.batchSkippedCustomized", {
                     count: result.skipped_customized.length,
                     names: result.skipped_customized.slice(0, 3).join("、"),
-                  })
+                  }),
+                  { id: AUTO_UPDATE_SKIPPED_CUSTOMIZED_TOAST_ID }
                 );
               }
               if (result.failed.length > 0) {
@@ -372,7 +408,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 toast.error(
                   i18n.t("mySkills.autoUpdateFailed", {
                     count: result.failed.length,
-                  })
+                  }),
+                  { id: AUTO_UPDATE_FAILED_TOAST_ID }
                 );
               }
             }
@@ -386,8 +423,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // Startup round is non-blocking and does not toast on failure, but
           // log so a broken check/update is still diagnosable.
           console.error("Startup skill update round failed:", err);
-        } finally {
-          autoCheckInFlightRef.current = false;
         }
       })();
     }, 3000);
@@ -428,6 +463,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         appError,
         helpOpen,
         detailSkillId,
+        skillsToDeploy,
+        heldBackIds,
         appUpdate,
         refreshAppUpdate,
         refreshAppData,
@@ -442,6 +479,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         closeHelp: () => setHelpOpen(false),
         openSkillDetailById: (skillId: string) => setDetailSkillId(skillId),
         closeSkillDetail: () => setDetailSkillId(null),
+        setSkillsToDeploy,
+        setHeldBackIds,
+        openLibrary,
       }}
     >
       {children}

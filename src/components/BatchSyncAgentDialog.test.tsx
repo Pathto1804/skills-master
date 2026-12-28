@@ -24,6 +24,8 @@ const tools: ToolInfo[] = [
     has_path_override: false,
     project_relative_skills_dir: null,
     has_project_path_override: false,
+    also_reads: [],
+    read_by: [],
     category: "coding",
     icon: null,
   },
@@ -37,6 +39,8 @@ const tools: ToolInfo[] = [
     has_path_override: false,
     project_relative_skills_dir: null,
     has_project_path_override: false,
+    also_reads: [],
+    read_by: [],
     category: "coding",
     icon: null,
   },
@@ -75,6 +79,7 @@ const skills: ManagedSkill[] = [
     ],
     preset_ids: [],
     tags: [],
+    note: "",
   },
   {
     id: "s2",
@@ -108,6 +113,7 @@ const skills: ManagedSkill[] = [
     ],
     preset_ids: [],
     tags: [],
+    note: "",
   },
 ];
 

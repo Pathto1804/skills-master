@@ -9,6 +9,7 @@ import {
   CloudUpload,
   Settings,
   Plus,
+  Search,
   Pencil,
   Trash2,
   FolderOpen,
@@ -29,7 +30,7 @@ import { AgentIcon } from "./AgentIcon";
 import * as api from "../lib/tauri";
 import type { SyncHealth, ToolCategory, ToolInfo } from "../lib/tauri";
 import { getPresetIconOption } from "../lib/presetIcons";
-import { IS_MACOS } from "../lib/platform";
+import { IS_MACOS, MOD_KEY } from "../lib/platform";
 import { getErrorMessage } from "../lib/error";
 
 function getSyncHealthIndicator(health: SyncHealth, skillCount: number): { color: string; title: string } | null {
@@ -46,7 +47,7 @@ function getSyncHealthIndicator(health: SyncHealth, skillCount: number): { color
   return null;
 }
 
-export function Sidebar() {
+export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -370,15 +371,24 @@ export function Sidebar() {
         {/* Only macOS needs the extra 28px for overlaid window controls. */}
         <div className={cn("shrink-0", IS_MACOS ? "h-[38px]" : "h-2.5")} />
         {/* App logo — follows the platform's title-bar spacing. */}
-        <div className="flex items-center px-3 gap-3 pb-2.5 shrink-0">
+        <div className="flex items-center pl-3 pr-2 gap-2.5 pb-2.5 shrink-0">
           <img
             src="/icons/32x32.png"
             alt="logo"
             className="w-[24px] h-[24px] shrink-0"
           />
-          <span className="text-[17px] font-semibold text-secondary tracking-tight truncate leading-[22px]">
+          <span className="min-w-0 flex-1 text-[17px] font-semibold text-secondary tracking-tight truncate leading-[22px]">
             {t("app.name")}
           </span>
+          <button
+            type="button"
+            onClick={onSearch}
+            title={`${t("commandPalette.open")} (${MOD_KEY}K)`}
+            aria-label={t("commandPalette.open")}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-surface-hover hover:text-secondary focus-visible:ring-2 focus-visible:ring-border"
+          >
+            <Search className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Nav */}

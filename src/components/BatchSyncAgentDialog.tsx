@@ -12,6 +12,13 @@ interface Props {
   open: boolean;
   skills: ManagedSkill[];
   tools: ToolInfo[];
+  /** Agents pre-checked when opening (deploy-only or deploy mode). */
+  initialAgents?: string[];
+  /** Lock dialog to deploy mode and hide the deploy/undeploy mode switch. */
+  deployOnly?: boolean;
+  title?: string;
+  description?: string;
+  applyLabel?: string;
   onClose: () => void;
   /** Deploys missing targets or undeploys existing targets for selected skills across chosen agents. */
   onApply: (agentKeys: string[], mode: BatchSyncAgentMode) => Promise<void>;
@@ -21,17 +28,29 @@ interface Props {
  * Batch explicit Agent deployment / undeployment dialog for selected Library
  * skills. Two explicit modes prevent ambiguous tri-state toggles.
  */
-export function BatchSyncAgentDialog({ open, skills, tools, onClose, onApply }: Props) {
+export function BatchSyncAgentDialog({
+  open,
+  skills,
+  tools,
+  initialAgents,
+  deployOnly = false,
+  title,
+  description,
+  applyLabel,
+  onClose,
+  onApply,
+}: Props) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<BatchSyncAgentMode>("deploy");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(initialAgents ?? []));
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
       setMode("deploy");
-      setSelected(new Set());
+      setSelected(new Set(initialAgents ?? []));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -95,6 +114,13 @@ export function BatchSyncAgentDialog({ open, skills, tools, onClose, onApply }: 
     }
   };
 
+  const dialogTitle = title ?? t("mySkills.batchSyncDialog.title", { count: skills.length });
+  const dialogDescription =
+    description ??
+    (mode === "deploy"
+      ? t("mySkills.batchSyncDialog.description")
+      : t("mySkills.batchSyncDialog.undeployDescription"));
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div
@@ -103,13 +129,13 @@ export function BatchSyncAgentDialog({ open, skills, tools, onClose, onApply }: 
       />
       <div
         role="dialog"
-        aria-label={t("mySkills.batchSyncDialog.title", { count: skills.length })}
+        aria-label={dialogTitle}
         className="relative w-full max-w-[440px] rounded-xl border border-border bg-surface p-5 shadow-2xl"
       >
         <div className="mb-3 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-[13px] font-semibold text-primary">
             <Share2 className="h-4 w-4 text-accent-light" />
-            {t("mySkills.batchSyncDialog.title", { count: skills.length })}
+            {dialogTitle}
           </h2>
           <button
             type="button"
@@ -121,21 +147,19 @@ export function BatchSyncAgentDialog({ open, skills, tools, onClose, onApply }: 
           </button>
         </div>
 
-        <SegmentedTabs
-          className="mb-3"
-          value={mode}
-          onChange={handleModeChange}
-          tabs={[
-            { key: "deploy", label: t("mySkills.batchSyncDialog.modeDeploy") },
-            { key: "undeploy", label: t("mySkills.batchSyncDialog.modeUndeploy") },
-          ]}
-        />
+        {!deployOnly && (
+          <SegmentedTabs
+            className="mb-3"
+            value={mode}
+            onChange={handleModeChange}
+            tabs={[
+              { key: "deploy", label: t("mySkills.batchSyncDialog.modeDeploy") },
+              { key: "undeploy", label: t("mySkills.batchSyncDialog.modeUndeploy") },
+            ]}
+          />
+        )}
 
-        <p className="mb-3 text-[12px] text-muted">
-          {mode === "deploy"
-            ? t("mySkills.batchSyncDialog.description")
-            : t("mySkills.batchSyncDialog.undeployDescription")}
-        </p>
+        <p className="mb-3 text-[12px] text-muted">{dialogDescription}</p>
 
         {rows.length === 0 ? (
           <p className="text-[12px] text-faint">{t("mySkills.batchSyncDialog.noAgents")}</p>
@@ -210,7 +234,7 @@ export function BatchSyncAgentDialog({ open, skills, tools, onClose, onApply }: 
             {loading
               ? t("common.loading")
               : mode === "deploy"
-                ? t("mySkills.batchSyncDialog.apply", { count: pendingCount })
+                ? (applyLabel ?? t("mySkills.batchSyncDialog.apply", { count: pendingCount }))
                 : t("mySkills.batchSyncDialog.applyUndeploy", { count: pendingCount })}
           </button>
         </div>

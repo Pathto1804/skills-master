@@ -52,6 +52,8 @@ const tools: ToolInfo[] = [
     has_path_override: false,
     project_relative_skills_dir: ".claude/skills",
     has_project_path_override: false,
+    also_reads: [],
+    read_by: [],
     category: "coding",
     icon: null,
   },
@@ -59,7 +61,7 @@ const tools: ToolInfo[] = [
 
 function preview(name: string, already_installed: boolean): GitSkillPreview {
   return {
-    rel_path: `skills/${name}`,
+    rel_path: name,
     name,
     description: `${name} desc`,
     already_installed,
@@ -103,8 +105,9 @@ describe("BatchImportDialog", () => {
 
     const checkboxes = node.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(checkboxes).toHaveLength(2);
-    expect(checkboxes[0].checked).toBe(false);
-    expect(checkboxes[1].checked).toBe(true);
+    // Uninstalled skill ("beta") is sorted first and checked; already_installed ("alpha") is second and unchecked.
+    expect(checkboxes[0].checked).toBe(true);
+    expect(checkboxes[1].checked).toBe(false);
     expect(node.textContent).toContain("install.batchImportDialog.alreadyInstalled");
 
     // Deploy section starts collapsed (Claude Code button not rendered yet)
@@ -119,7 +122,7 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       {}
     );
   });
@@ -191,7 +194,7 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       { preset_id: "p1" }
     );
   });
@@ -249,12 +252,77 @@ describe("BatchImportDialog", () => {
     });
 
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta" }],
+      [{ rel_path: "beta", name: "beta" }],
       {
         tags: ["suite", "custom-tag"],
         deploy_tools: ["claude_code"],
       }
     );
+  });
+
+  it("checks only matching initialSelectedPaths (ignoring leading skills/ prefix) and sorts them first", () => {
+    const node = mount(
+      <BatchImportDialog
+        open={true}
+        mode="git"
+        sourceLabel="https://github.com/acme/skills"
+        suggestedName="skills"
+        previewSkills={[preview("alpha", false), preview("more/gamma", false), preview("beta", false)]}
+        initialSelectedPaths={["skills/more/gamma"]}
+        presets={presets}
+        allTags={[]}
+        tools={tools}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn(async () => {})}
+      />
+    );
+
+    const rows = Array.from(node.querySelectorAll('button[aria-label*="rename"]')).map((el) =>
+      el.getAttribute("aria-label")
+    );
+    expect(rows[0]).toContain("gamma");
+    expect(node.textContent).toContain('footerImportCount:{"count":1}');
+  });
+
+  it("sorts uninstalled skills before already_installed and Select All skips already_installed when new ones exist", () => {
+    const node = mount(
+      <BatchImportDialog
+        open={true}
+        mode="git"
+        sourceLabel="https://github.com/acme/skills"
+        suggestedName="skills"
+        previewSkills={[
+          preview("installed-one", true),
+          preview("new-one", false),
+          preview("new-two", false),
+        ]}
+        presets={presets}
+        allTags={[]}
+        tools={tools}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn(async () => {})}
+      />
+    );
+
+    const rows = Array.from(node.querySelectorAll('button[aria-label*="rename"]')).map((el) =>
+      el.getAttribute("aria-label")
+    );
+    expect(rows[0]).toContain("new-one");
+    expect(rows[1]).toContain("new-two");
+    expect(rows[2]).toContain("installed-one");
+
+    const deselectBtn = Array.from(node.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "install.batchImportDialog.deselectAll"
+    )!;
+    const selectAllBtn = Array.from(node.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "install.batchImportDialog.selectAll"
+    )!;
+    act(() => deselectBtn.click());
+    expect(node.textContent).toContain("footerNoneSelected");
+    act(() => selectAllBtn.click());
+    expect(node.textContent).toContain('footerImportCount:{"count":2}');
   });
 
   it("renders clean rows by default and supports inline rename with Enter, blur fallback, and Escape", async () => {
@@ -349,7 +417,7 @@ describe("BatchImportDialog", () => {
       confirmBtn.click();
     });
     expect(onConfirm).toHaveBeenCalledWith(
-      [{ rel_path: "skills/beta", name: "beta-custom" }],
+      [{ rel_path: "beta", name: "beta-custom" }],
       {}
     );
   });
@@ -392,15 +460,15 @@ describe("BatchImportDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows skill filter only when >= 6 skills and preserves selections across filtering", async () => {
-    const fiveSkills = ["s1", "s2", "s3", "s4", "s5"].map((n) => preview(n, false));
+  it("shows skill filter only when >= 4 skills and preserves selections across filtering", async () => {
+    const threeSkills = ["s1", "s2", "s3"].map((n) => preview(n, false));
     const smallNode = mount(
       <BatchImportDialog
         open={true}
         mode="git"
-        sourceLabel="https://github.com/org/five"
-        suggestedName="five"
-        previewSkills={fiveSkills}
+        sourceLabel="https://github.com/org/three"
+        suggestedName="three"
+        previewSkills={threeSkills}
         presets={presets}
         allTags={[]}
         tools={tools}
@@ -482,9 +550,9 @@ describe("BatchImportDialog", () => {
     });
     expect(onConfirm).toHaveBeenCalledWith(
       [
-        { rel_path: "skills/beta", name: "beta" },
-        { rel_path: "skills/gamma", name: "gamma" },
-        { rel_path: "skills/delta", name: "delta" },
+        { rel_path: "beta", name: "beta" },
+        { rel_path: "gamma", name: "gamma" },
+        { rel_path: "delta", name: "delta" },
         { rel_path: "tools/epsilon-dir", name: "epsilon" },
       ],
       {}

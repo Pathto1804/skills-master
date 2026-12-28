@@ -38,7 +38,8 @@ import { AgentToggleSection, type AgentToggleItem } from "../components/AgentTog
 import { SegmentedTabs } from "../components/SegmentedTabs";
 import { DetailEmptyPaper, DetailPaper } from "../components/DetailPaper";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { ProjectAgentDots } from "../components/ProjectAgentDots";
+import { AgentDots } from "../components/AgentDots";
+import { projectAgentDots } from "../lib/agentDots";
 import { AgentIcon } from "../components/AgentIcon";
 import { PresetBar } from "../components/PresetBar";
 import { SkillMarkdown } from "../components/SkillMarkdown";
@@ -145,6 +146,7 @@ export function ProjectDetail() {
   const [batchUpdatingProject, setBatchUpdatingProject] = useState(false);
   const [togglingSkill, setTogglingSkill] = useState<string | null>(null);
   const [togglingAgentTarget, setTogglingAgentTarget] = useState<{ skillKey: string; agent: string } | null>(null);
+  const [agentsSkillKey, setAgentsSkillKey] = useState<string | null>(null);
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ProjectSkillGroup | null>(null);
   const [unsyncedRemoval, setUnsyncedRemoval] = useState<{
@@ -1333,7 +1335,7 @@ export function ProjectDetail() {
               skill.status === "project_newer" ||
               skill.status === "center_newer" ||
               skill.status === "diverged";
-            const statusMeta = getSyncStatusMeta(t, skill.status);
+            const statusMeta = skill.status === "in_sync" ? null : getSyncStatusMeta(t, skill.status);
             const assignedAgents = getAssignedAgents(skill.variants);
 
             if (viewMode === "grid") {
@@ -1341,7 +1343,8 @@ export function ProjectDetail() {
                 <div
                   key={skillKey}
                   className={cn(
-                    "app-panel group relative flex h-full cursor-pointer flex-col overflow-hidden shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    "app-panel group relative flex h-full cursor-pointer flex-col shadow-card transition-all hover:-translate-y-px hover:border-border hover:shadow-card-hover",
+                    agentsSkillKey === skillKey ? "z-30" : "overflow-hidden",
                     isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
                   )}
                   onClick={() =>
@@ -1406,9 +1409,11 @@ export function ProjectDetail() {
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
-                        {statusMeta.label}
-                      </span>
+                      {statusMeta && (
+                        <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
+                          {statusMeta.label}
+                        </span>
+                      )}
                       {skill.enabledCount === 0 && (
                         <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[12px] font-medium text-red-600 dark:text-red-300">
                           {t("project.disabled")}
@@ -1417,12 +1422,13 @@ export function ProjectDetail() {
                     </div>
                     {!isMultiSelect && (
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <ProjectAgentDots
-                          assignedAgents={assignedAgents}
-                          targets={exportTargets}
+                        <AgentDots
+                          agents={projectAgentDots(assignedAgents, exportTargets)}
                           limit={4}
                           size="sm"
                           onToggle={(agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)}
+                          covered={unsyncedRemoval !== null}
+                          onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                           pendingKey={
                             togglingAgentTarget?.skillKey === skillKey
                               ? togglingAgentTarget.agent
@@ -1494,7 +1500,8 @@ export function ProjectDetail() {
               <div
                 key={skillKey}
                 className={cn(
-                  "app-panel group flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  "app-panel group relative flex cursor-pointer items-center gap-3.5 rounded-xl border-transparent px-3.5 py-3 transition-all hover:border-border hover:bg-surface-hover",
+                  agentsSkillKey === skillKey && "z-30",
                   isMultiSelect && isSelected && "ring-1 ring-accent border-accent/40"
                 )}
                 onClick={() =>
@@ -1548,9 +1555,11 @@ export function ProjectDetail() {
                 )}
 
                 <div className="flex shrink-0 items-center gap-2.5">
-                  <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
-                    {statusMeta.label}
-                  </span>
+                  {statusMeta && (
+                    <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
+                      {statusMeta.label}
+                    </span>
+                  )}
                   {skill.enabledCount === 0 && (
                     <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[12px] font-medium text-red-600 dark:text-red-300">
                       {t("project.disabled")}
@@ -1562,9 +1571,8 @@ export function ProjectDetail() {
                       {skill.files.length}
                     </span>
                   )}
-                  <ProjectAgentDots
-                    assignedAgents={assignedAgents}
-                    targets={exportTargets}
+                  <AgentDots
+                    agents={projectAgentDots(assignedAgents, exportTargets)}
                     limit={4}
                     size="sm"
                     onToggle={
@@ -1572,6 +1580,8 @@ export function ProjectDetail() {
                         ? undefined
                         : (agentKey, enabled) => handleToggleDetailAgent(skill, agentKey, enabled)
                     }
+                    covered={unsyncedRemoval !== null}
+                    onOpenChange={(open) => setAgentsSkillKey(open ? skillKey : null)}
                     pendingKey={
                       togglingAgentTarget?.skillKey === skillKey
                         ? togglingAgentTarget.agent

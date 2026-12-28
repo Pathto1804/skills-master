@@ -58,7 +58,8 @@ pub fn parse_frontmatter(content: &str) -> SkillMeta {
 /// unclosed or YAML syntax is invalid so callers can surface a non-blocking
 /// warning while preserving the previously stored description.
 pub fn validate_frontmatter(content: &str) -> Result<SkillMeta, String> {
-    let trimmed = content.trim();
+    // `trim` keeps a byte order mark, which some Windows editors write.
+    let trimmed = content.strip_prefix('\u{feff}').unwrap_or(content).trim();
     if !trimmed.starts_with("---") {
         return Ok(SkillMeta {
             name: None,
@@ -67,7 +68,7 @@ pub fn validate_frontmatter(content: &str) -> Result<SkillMeta, String> {
     }
 
     let rest = &trimmed[3..];
-    let Some(end) = rest.find("---") else {
+    let Some(end) = closing_line_start(rest) else {
         return Err("Unclosed YAML frontmatter delimiter '---'".to_string());
     };
     let yaml_str = &rest[..end];
@@ -93,8 +94,22 @@ pub fn validate_frontmatter(content: &str) -> Result<SkillMeta, String> {
     }
 }
 
+/// Byte offset of the line that closes the front matter: `---` on a line of its
+/// own. A `---` anywhere else belongs to a value. `rest` starts with what is
+/// left of the opening line, so that first piece is never the closing one.
+fn closing_line_start(rest: &str) -> Option<usize> {
+    let mut start = 0;
+    for line in rest.split_inclusive('\n') {
+        if start > 0 && line.trim_end() == "---" {
+            return Some(start);
+        }
+        start += line.len();
+    }
+    None
+}
+
 /// Skill directory marker files used across the application.
-const SKILL_DIR_MARKERS: &[&str] = &["SKILL.md", "skill.md"];
+pub(crate) const SKILL_DIR_MARKERS: &[&str] = &["SKILL.md", "skill.md"];
 
 /// Check whether a directory looks like a valid skill directory
 /// (contains at least one recognised marker file).
@@ -253,6 +268,43 @@ mod tests {
         let content = "---\nname: foo\nauthor: bar\nversion: 1.0\n---\n";
         let meta = parse_frontmatter(content);
         assert_eq!(meta.name.as_deref(), Some("foo"));
+    }
+
+    #[test]
+    fn parse_frontmatter_keeps_dashes_inside_values() {
+        let content = "---\ndescription: a---b\nname: pdf-tools\n---\n";
+        let meta = parse_frontmatter(content);
+        assert_eq!(meta.name.as_deref(), Some("pdf-tools"));
+        assert_eq!(meta.description.as_deref(), Some("a---b"));
+    }
+
+    #[test]
+    fn parse_frontmatter_keeps_indented_dashes_in_a_block_value() {
+        let content = "---\nname: foo\ndescription: |\n  one\n  ---\n  two\n---\n";
+        let meta = parse_frontmatter(content);
+        assert_eq!(meta.description.as_deref(), Some("one\n---\ntwo\n"));
+    }
+
+    #[test]
+    fn parse_frontmatter_windows_line_endings_and_trailing_spaces() {
+        let content = "---  \r\nname: foo\r\ndescription: a --- b\r\n---  \r\nBody";
+        let meta = parse_frontmatter(content);
+        assert_eq!(meta.name.as_deref(), Some("foo"));
+        assert_eq!(meta.description.as_deref(), Some("a --- b"));
+    }
+
+    #[test]
+    fn parse_frontmatter_byte_order_mark() {
+        let meta = parse_frontmatter("\u{feff}---\nname: foo\ndescription: bar\n---\n");
+        assert_eq!(meta.name.as_deref(), Some("foo"));
+        assert_eq!(meta.description.as_deref(), Some("bar"));
+    }
+
+    #[test]
+    fn parse_frontmatter_without_a_closing_line() {
+        let meta = parse_frontmatter("---\nname: foo\ndescription: a---b\n");
+        assert_eq!(meta.name, None);
+        assert_eq!(meta.description, None);
     }
 
     // ── parse_skill_md (filesystem) ──

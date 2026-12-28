@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
 use app_lib::commands::{
-    git_backup as git_cmd, presets as preset_cmd, projects as project_cmd, skills as cmd,
-    tools as tool_cmd,
+    git_backup as git_cmd, new_repo_skills, presets as preset_cmd, projects as project_cmd,
+    skills as cmd, tools as tool_cmd,
 };
 use app_lib::core::{
     app_state, audit_log::AuditDraft, central_repo, error::AppError, git_backup, git_fetcher,
-    installer, merge, path_guard, repo_lock::RepoLock, scenario_service, skill_metadata,
+    installer, merge, path_guard, repo_lock::RepoLock, scanner, scenario_service, skill_metadata,
     skill_store::SkillStore, skillssh_api, sync_engine, sync_metadata, tool_adapters, tool_service,
     well_known,
 };
@@ -61,6 +61,12 @@ struct ToolsArgs {
 
 #[derive(Subcommand, Debug)]
 enum ToolsCommand {
+    /// Every known agent: key, folder, whether it is installed and enabled.
+    ///
+    /// `key` is what --agent takes. `read_by` names the other installed agents
+    /// that read the same folder (read-only informational field). `also_reads`
+    /// lists the other existing folders this agent reads; nothing is deployed
+    /// into them.
     List,
     Enable {
         #[arg(required = true)]
@@ -94,7 +100,14 @@ struct SkillsArgs {
 
 #[derive(Subcommand, Debug)]
 enum SkillsCommand {
+    /// `deployed_to` lists agents whose recorded `skill_targets` entry has
+    /// `status == "ok"`. `enabled` is a legacy field and says nothing about
+    /// deployment. `children` names the skills nested inside a bundle's folder,
+    /// and is absent when there are none; they are not library skills, so other
+    /// commands take the bundle's name. A whole library is a lot of text,
+    /// mostly descriptions: filter it, or pick the fields you need.
     List {
+        /// Match in name, description or `children`
         #[arg(long)]
         query: Option<String>,
         #[arg(long = "tag", conflicts_with = "untagged")]
@@ -269,6 +282,16 @@ enum SkillsCommand {
         dry_run: bool,
     },
     Tag(TagArgs),
+    /// Read or set your own note on a skill. Notes stay on this device: they
+    /// are not written into SKILL.md or the Git backup.
+    Note {
+        reference: String,
+        /// New note text. Omit to read the current note; pass "" to clear it.
+        note: Option<String>,
+        /// Report what the note would become without saving it.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -532,6 +555,10 @@ struct SkillSummary {
     deployed_to: Vec<String>,
     customized: bool,
     has_baseline: bool,
+    /// Skills nested inside this one's folder. They belong to the bundle and
+    /// are not library entries of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    children: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -584,6 +611,8 @@ struct DeploymentVerification {
 struct SkillDetail {
     #[serde(flatten)]
     summary: SkillSummary,
+    /// The user's own note ("" when none); see `skills note`.
+    note: String,
     skill_file: String,
     files: Vec<String>,
     markdown: String,
@@ -703,6 +732,9 @@ struct CheckReport {
     update_status: String,
     last_check_error: Option<String>,
     skipped: bool,
+    /// Skill directories the repository has added since, not in the library.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    new_in_repo: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -767,6 +799,17 @@ struct AdoptReport {
     adopted: Vec<InstallReport>,
     candidates: Vec<AdoptCandidate>,
     skipped: Vec<AdoptCandidate>,
+}
+
+#[derive(Debug, Serialize)]
+struct NoteReport {
+    skill_id: String,
+    name: String,
+    /// The note after this command ("" when none); with --dry-run, the note it
+    /// would save.
+    note: String,
+    changed: bool,
+    dry_run: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1176,6 +1219,11 @@ fn run_skills(args: SkillsArgs, store: &SkillStore, json: bool) -> anyhow::Resul
             print_json(&report, json);
         }
         SkillsCommand::Tag(args) => run_tag(args, store, json)?,
+        SkillsCommand::Note {
+            reference,
+            note,
+            dry_run,
+        } => print_json(&run_note(store, &reference, note.as_deref(), dry_run)?, json),
     }
     Ok(())
 }
@@ -1207,6 +1255,7 @@ fn list_skills(store: &SkillStore) -> anyhow::Result<Vec<SkillSummary>> {
                 &skill.id,
                 Path::new(&skill.central_path),
             );
+        let children = bundle_children(Path::new(&skill.central_path));
         items.push(SkillSummary {
             id: skill.id.clone(),
             name: skill.name.clone(),
@@ -1221,6 +1270,7 @@ fn list_skills(store: &SkillStore) -> anyhow::Result<Vec<SkillSummary>> {
             deployed_to,
             customized,
             has_baseline,
+            children,
         });
     }
     Ok(items)
@@ -1271,6 +1321,10 @@ fn list_skills_filtered(
                         .unwrap_or_default()
                         .to_lowercase()
                         .contains(needle)
+                    || skill
+                        .children
+                        .iter()
+                        .any(|child| child.to_lowercase().contains(needle))
             })
         })
         .filter(|skill| wanted_tags.iter().all(|tag| skill.tags.contains(tag)))
@@ -1300,6 +1354,28 @@ fn list_skills_filtered(
         .collect())
 }
 
+fn run_note(
+    store: &SkillStore,
+    reference: &str,
+    new_note: Option<&str>,
+    dry_run: bool,
+) -> anyhow::Result<NoteReport> {
+    let skill = resolve_skill(store, reference)?;
+    let current = store.get_note_for_skill(&skill.id)?.unwrap_or_default();
+    let note = new_note.map_or_else(|| current.clone(), SkillStore::normalize_note);
+    let changed = note != current;
+    if changed && !dry_run {
+        store.set_note_for_skill(&skill.id, &note)?;
+    }
+    Ok(NoteReport {
+        skill_id: skill.id,
+        name: skill.name,
+        note,
+        changed,
+        dry_run,
+    })
+}
+
 fn show_skill(store: &SkillStore, reference: &str) -> anyhow::Result<SkillDetail> {
     let skill = resolve_skill(store, reference)?;
 
@@ -1317,6 +1393,7 @@ fn show_skill(store: &SkillStore, reference: &str) -> anyhow::Result<SkillDetail
 
     Ok(SkillDetail {
         summary,
+        note: store.get_note_for_skill(&skill.id)?.unwrap_or_default(),
         skill_file: skill_file.to_string_lossy().to_string(),
         files: collect_files(&skill_dir)?,
         markdown,
@@ -1658,6 +1735,33 @@ fn collect_files(root: &Path) -> anyhow::Result<Vec<String>> {
     collect_files_inner(root, root, &mut out)?;
     out.sort();
     Ok(out)
+}
+
+/// Names of the skills nested inside a skill's folder, sorted. Empty for an
+/// ordinary skill. Links are not followed: one can lead back to the bundle, or
+/// into the rest of the library.
+fn bundle_children(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = walkdir::WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.file_type().is_dir()
+                && !scanner::RECURSIVE_SCAN_SKIP_DIRS
+                    .iter()
+                    .any(|skip| entry.file_name() == *skip)
+        })
+        .flatten()
+        .filter(|entry| skill_metadata::is_valid_skill_dir(entry.path()))
+        .map(|entry| {
+            skill_metadata::parse_skill_md(entry.path())
+                .name
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned())
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn collect_files_inner(root: &Path, current: &Path, out: &mut Vec<String>) -> anyhow::Result<()> {
@@ -2536,6 +2640,7 @@ fn run_check(
                 update_status: skill.update_status.clone(),
                 last_check_error: skill.last_check_error.clone(),
                 skipped: true,
+                new_in_repo: Vec::new(),
             });
             continue;
         }
@@ -2551,6 +2656,7 @@ fn run_check(
                     update_status: dto.update_status,
                     last_check_error: dto.last_check_error,
                     skipped: false,
+                    new_in_repo: Vec::new(),
                 },
                 Err(e) => CheckReport {
                     skill_id: skill.id.clone(),
@@ -2559,11 +2665,18 @@ fn run_check(
                     update_status: "error".to_string(),
                     last_check_error: Some(e.message.clone()),
                     skipped: false,
+                    new_in_repo: Vec::new(),
                 },
             };
         reports.push(report);
     }
 
+    let new = new_repo_skills::new_repo_skills(store).map_err(map_app_err)?;
+    for report in &mut reports {
+        if let Some(skill) = store.get_skill_by_id(&report.skill_id)? {
+            report.new_in_repo = new_repo_skills::for_skill(&new, &skill).to_vec();
+        }
+    }
     Ok(reports)
 }
 
@@ -5484,6 +5597,49 @@ mod tests {
         );
         assert!(!app_lib::core::baseline::is_skill_customized("demo-c", &central));
     }
+
+    #[test]
+    fn a_search_for_a_nested_skill_finds_its_bundle() {
+        let tmp = tempdir().unwrap();
+        let (store, _) = sync_mode_fixture(tmp.path(), "copy");
+        let nested = tmp.path().join("central/demo/parts/tokens");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("SKILL.md"), "---\nname: design:tokens\n---\n").unwrap();
+        let search = |query| {
+            list_skills_filtered(&store, Some(query), &[], None, None, false, false, None).unwrap()
+        };
+
+        let found = search("Design:Tokens");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "demo");
+        assert_eq!(found[0].children, ["design:tokens"]);
+        assert!(search("no-such-skill").is_empty());
+    }
+
+    #[test]
+    fn note_reads_sets_clears_and_dry_runs() {
+        let tmp = tempdir().unwrap();
+        let (store, _) = sync_mode_fixture(tmp.path(), "symlink");
+
+        let read = run_note(&store, "demo", None, false).unwrap();
+        assert_eq!((read.note.as_str(), read.changed), ("", false));
+
+        let dry = run_note(&store, "demo", Some(" for PDFs "), true).unwrap();
+        assert_eq!((dry.note.as_str(), dry.changed, dry.dry_run), ("for PDFs", true, true));
+        assert_eq!(store.get_note_for_skill("skill-demo").unwrap(), None, "dry run saves nothing");
+
+        let set = run_note(&store, "demo", Some(" for PDFs "), false).unwrap();
+        assert_eq!((set.note.as_str(), set.changed), ("for PDFs", true));
+        assert_eq!(show_skill(&store, "demo").unwrap().note, "for PDFs");
+        assert!(!run_note(&store, "demo", Some("for PDFs"), false).unwrap().changed);
+
+        let multiline = run_note(&store, "demo", Some("one\r\ntwo\n"), true).unwrap();
+        assert_eq!(multiline.note, "one  two", "notes are one line");
+
+        let cleared = run_note(&store, "demo", Some(""), false).unwrap();
+        assert_eq!((cleared.note.as_str(), cleared.changed), ("", true));
+        assert_eq!(store.get_note_for_skill("skill-demo").unwrap(), None);
+    }
 }
 
 #[cfg(test)]
@@ -5760,5 +5916,41 @@ mod project_tests {
             current_err.to_string().contains("no active preset"),
             "unexpected message: {current_err}"
         );
+    }
+
+    #[test]
+    fn bundle_children_lists_nested_skills_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ckw-design");
+        fs::create_dir_all(root.join("design-system")).unwrap();
+        fs::create_dir_all(root.join("nested/deep")).unwrap();
+        fs::write(root.join("SKILL.md"), "---\nname: ckw-design\ndescription: entry\n---\n# entry\n")
+            .unwrap();
+        fs::write(
+            root.join("design-system/SKILL.md"),
+            "---\nname: design-system\ndescription: sys\n---\n",
+        )
+        .unwrap();
+        fs::write(root.join("nested/deep/skill.md"), "no frontmatter here").unwrap();
+        fs::write(root.join("README.md"), "not a skill").unwrap();
+        // A dependency's own skill is not part of the bundle.
+        fs::create_dir_all(root.join("node_modules/dep")).unwrap();
+        fs::write(root.join("node_modules/dep/SKILL.md"), "---\nname: dep\n---\n").unwrap();
+        // Neither is what a link leads to: here the bundle itself and its
+        // neighbours.
+        let other = dir.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("SKILL.md"), "---\nname: other\n---\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("..", root.join("up")).unwrap();
+
+        let children = bundle_children(&root);
+        assert_eq!(children, vec!["deep".to_string(), "design-system".to_string()]);
+
+        // A plain single skill folder has no children.
+        let plain = dir.path().join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        fs::write(plain.join("SKILL.md"), "---\nname: plain\n---\n").unwrap();
+        assert!(bundle_children(&plain).is_empty());
     }
 }

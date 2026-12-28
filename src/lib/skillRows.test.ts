@@ -27,6 +27,7 @@ const skill = (id: string): ManagedSkill => ({
   targets: [],
   preset_ids: [],
   tags: [],
+  note: "",
 });
 
 const group = (key: string, ids: string[]): SkillSourceGroup => ({

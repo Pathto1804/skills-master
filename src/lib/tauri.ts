@@ -17,6 +17,10 @@ export interface ToolInfo {
   has_project_path_override: boolean;
   category: ToolCategory;
   icon: string | null;
+  /** Folders the agent reads besides `skills_dir`, e.g. `~/.agents/skills`. */
+  also_reads: string[];
+  /** Other installed agents that read `skills_dir`. */
+  read_by: string[];
 }
 
 export interface ManagedSkill {
@@ -41,6 +45,7 @@ export interface ManagedSkill {
   targets: SkillTarget[];
   preset_ids: string[];
   tags: string[];
+  note: string;
   customized?: boolean;
   has_baseline?: boolean;
 }
@@ -282,6 +287,8 @@ export interface ProjectSkill {
   in_center: boolean;
   sync_status: "project_only" | "in_sync" | "project_newer" | "center_newer" | "diverged";
   center_skill_id: string | null;
+  /** Set when the skill comes from a folder the agent also reads (#696). Read-only. */
+  shared_from?: string | null;
 }
 
 export interface ProjectSkillDocument {
@@ -345,6 +352,17 @@ export const removeCustomTool = (key: string) =>
   invoke<void>("remove_custom_tool", { key });
 
 // ── Skills ──
+
+export interface NewRepoSkills {
+  url: string;
+  paths: string[];
+}
+
+export const getNewRepoSkills = () =>
+  invoke<NewRepoSkills[]>("get_new_repo_skills");
+
+export const dismissNewRepoSkills = (repo: NewRepoSkills) =>
+  invoke<void>("dismiss_new_repo_skills", repo as unknown as Record<string, unknown>);
 
 export const getManagedSkills = () =>
   invoke<ManagedSkill[]>("get_managed_skills");
@@ -532,8 +550,9 @@ export const confirmLocalBatchImport = (
     options: options ?? null,
   });
 
+/** Resolves to the id of the installed skill. */
 export const installFromSkillssh = (source: string, skillId: string) =>
-  invoke<void>("install_from_skillssh", { source, skillId });
+  invoke<string>("install_from_skillssh", { source, skillId });
 
 export const cancelInstall = (key: string) =>
   invoke<boolean>("cancel_install", { key });
@@ -582,8 +601,8 @@ export interface BatchUpdateSkillsResult {
   source_gone: string[];
   refreshed: number;
   unchanged: number;
-  /** Skills left alone because updating would have removed files. */
-  held_back: string[];
+  /** Ids of skills left alone because updating would have removed or overwritten files. */
+  held_back_ids: string[];
   /** Skills skipped because they have local customizations against their baseline. */
   skipped_customized?: string[];
   failed: string[];
@@ -648,6 +667,9 @@ export const getAllTags = () => invoke<string[]>("get_all_tags");
 
 export const setSkillTags = (skillId: string, tags: string[]) =>
   invoke<void>("set_skill_tags", { skillId, tags });
+
+export const setSkillNote = (skillId: string, note: string) =>
+  invoke<void>("set_skill_note", { skillId, note });
 
 export const renameTag = (oldName: string, newName: string) =>
   invoke<void>("rename_tag", { oldName, newName });
@@ -1140,8 +1162,9 @@ export const slugifySkillNames = (names: string[]) =>
 
 // ── Agent Local Workspace ──
 
-export const getGlobalLocalSkills = (agent: string) =>
-  invoke<ProjectSkill[]>("get_global_local_skills", { agent });
+/** `ownOnly` leaves out the folders the agent also reads. */
+export const getGlobalLocalSkills = (agent: string, ownOnly = false) =>
+  invoke<ProjectSkill[]>("get_global_local_skills", { agent, ownOnly });
 
 export const getGlobalLocalSkillDocument = (agent: string, skillRelativePath: string) =>
   invoke<ProjectSkillDocument>("get_global_local_skill_document", { agent, skillRelativePath });

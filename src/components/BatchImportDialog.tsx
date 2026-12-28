@@ -22,6 +22,7 @@ import type {
   ToolInfo,
 } from "../lib/tauri";
 import type { BatchImportMode } from "../lib/batchImport";
+import { previewSelections } from "../lib/gitPreview";
 import { AgentIcon } from "./AgentIcon";
 
 interface SelectionItem {
@@ -45,6 +46,8 @@ interface Props {
   suggestedName: string;
   suggestedTags?: string[];
   previewSkills: GitSkillPreview[];
+  /** When provided, check only matching paths (relative to repo root, leading `skills/`/`skill/` ignored) and sort them first. */
+  initialSelectedPaths?: string[];
   presets: Preset[];
   allTags: string[];
   tools: ToolInfo[];
@@ -55,11 +58,11 @@ interface Props {
 
 type PresetChoiceMode = "none" | "existing" | "new";
 
-const FILTER_THRESHOLD = 6;
+const FILTER_THRESHOLD = 4;
 
 export function BatchImportDialog(props: Props) {
   if (!props.open) return null;
-  const resetKey = `${props.mode}:${props.sourceLabel}:${props.previewSkills.map((s) => s.rel_path).join("|")}`;
+  const resetKey = `${props.mode}:${props.sourceLabel}:${props.previewSkills.map((s) => s.rel_path).join("|")}:${(props.initialSelectedPaths ?? []).join("|")}`;
   return <BatchImportDialogBody key={resetKey} {...props} />;
 }
 
@@ -69,6 +72,7 @@ function BatchImportDialogBody({
   suggestedName,
   suggestedTags = [],
   previewSkills,
+  initialSelectedPaths,
   presets,
   allTags,
   tools,
@@ -78,15 +82,26 @@ function BatchImportDialogBody({
 }: Props) {
   const { t } = useTranslation();
   const [selections, setSelections] = useState<SelectionItem[]>(() => {
+    if (initialSelectedPaths) {
+      return previewSelections(previewSkills, initialSelectedPaths).map((skill) => ({
+        rel_path: skill.rel_path,
+        name: skill.name,
+        description: skill.description,
+        already_installed: skill.already_installed,
+        selected: skill.selected,
+      }));
+    }
     const allExisting =
       previewSkills.length > 0 && previewSkills.every((skill) => skill.already_installed);
-    return previewSkills.map((skill) => ({
-      rel_path: skill.rel_path,
-      name: skill.name,
-      description: skill.description,
-      already_installed: skill.already_installed,
-      selected: allExisting ? true : !skill.already_installed,
-    }));
+    return previewSkills
+      .map((skill) => ({
+        rel_path: skill.rel_path,
+        name: skill.name,
+        description: skill.description,
+        already_installed: skill.already_installed,
+        selected: allExisting ? true : !skill.already_installed,
+      }))
+      .sort((a, b) => Number(a.already_installed) - Number(b.already_installed));
   });
   const [filterQuery, setFilterQuery] = useState("");
   const [renaming, setRenaming] = useState<RenamingState | null>(null);
@@ -372,11 +387,16 @@ function BatchImportDialogBody({
                   <button
                     type="button"
                     onClick={() =>
-                      setSelections((prev) =>
-                        prev.map((s) =>
-                          filteredPaths.has(s.rel_path) ? { ...s, selected: true } : s
-                        )
-                      )
+                      setSelections((prev) => {
+                        const hasNewInFiltered = filteredSelections.some(
+                          (item) => !item.already_installed
+                        );
+                        return prev.map((s) => {
+                          if (!filteredPaths.has(s.rel_path)) return s;
+                          if (hasNewInFiltered && s.already_installed) return s;
+                          return { ...s, selected: true };
+                        });
+                      })
                     }
                     disabled={loading || filteredSelections.length === 0}
                     className="text-[12px] font-medium text-accent-light hover:underline disabled:opacity-50"

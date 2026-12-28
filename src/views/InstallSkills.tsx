@@ -40,10 +40,11 @@ import { BatchImportDialog } from "../components/BatchImportDialog";
 import { suggestSourceLabelAndTags } from "../lib/batchImport";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
 import { getErrorMessage, getErrorKind } from "../lib/error";
+import { installedRepos, stripGitCredentials } from "../lib/gitPreview";
 
 const MARKET_PAGE_SIZE = 24;
 const MARKET_SEARCH_STEP = 60;
@@ -64,6 +65,7 @@ export function InstallSkills() {
     refreshTools,
     managedSkills,
     openSkillDetailById,
+    setSkillsToDeploy,
   } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -84,6 +86,7 @@ export function InstallSkills() {
   const [gitCancelKey, setGitCancelKey] = useState<string | null>(null);
   const [gitPreview, setGitPreview] = useState<GitPreviewResult | null>(null);
   const [gitPreviewRepoUrl, setGitPreviewRepoUrl] = useState<string | null>(null);
+  const [gitPreviewInitialPaths, setGitPreviewInitialPaths] = useState<string[] | undefined>(undefined);
   const [localBatchPreview, setLocalBatchPreview] = useState<LocalBatchPreviewResult | null>(null);
   const [batchConfirmLoading, setBatchConfirmLoading] = useState(false);
   const [allTags, setAllTags] = useState<string[]>([]);
@@ -116,21 +119,6 @@ export function InstallSkills() {
     setSourceFocusedIndex(-1);
   }, []);
 
-  const managedSkillsRef = useRef(managedSkills);
-  managedSkillsRef.current = managedSkills;
-
-  const goToSkill = useCallback((skillName: string) => {
-    // Use ref to get the latest managedSkills after refresh
-    const skills = managedSkillsRef.current;
-    const skill = skills.find(
-      (s) => s.name === skillName || s.source_ref === skillName
-    );
-    if (skill) {
-      openSkillDetailById(skill.id);
-    }
-    navigate("/my-skills");
-  }, [navigate, openSkillDetailById]);
-
   const pruneMarketSearchCache = useCallback(() => {
     const now = Date.now();
     const entries = Array.from(marketSearchCacheRef.current.entries());
@@ -154,17 +142,17 @@ export function InstallSkills() {
     }
   }, []);
 
-  const installedSourceRefs = useMemo(() => {
-    const set = new Set<string>();
+  const installedSkillBySourceRef = useMemo(() => {
+    const map = new Map<string, api.ManagedSkill>();
     for (const skill of managedSkills) {
       if (skill.source_type === "skillssh" && skill.source_ref) {
-        set.add(skill.source_ref);
+        map.set(skill.source_ref, skill);
       } else if (skill.source_type === "well-known" && skill.source_ref) {
         const site = skill.source_ref.match(SKILLS_SH_SITE_REF);
-        if (site) set.add(`${site[1]}/${site[2]}`);
+        if (site) map.set(`${site[1]}/${site[2]}`, skill);
       }
     }
-    return set;
+    return map;
   }, [managedSkills]);
 
   const findInstalledByGitUrl = useCallback((url: string) => {
@@ -342,7 +330,12 @@ export function InstallSkills() {
     warnRejected(results, "post-install refresh");
     toast.success(t("install.toast.success", { name: installed.name }), {
       id: toastId,
+      duration: 10_000,
       action: {
+        label: t("install.addToAgents.action"),
+        onClick: () => setSkillsToDeploy([installed.skill_id]),
+      },
+      cancel: {
         label: t("install.toast.view"),
         onClick: () => {
           openSkillDetailById(installed.skill_id);
@@ -423,13 +416,21 @@ export function InstallSkills() {
           }
         }
       );
-      await api.installFromSkillssh(skill.source, skill.skill_id);
+      const installedId = await api.installFromSkillssh(skill.source, skill.skill_id);
       await Promise.all([refreshPresets(), refreshManagedSkills()]);
       toast.success(t("install.toast.success", { name: displayName }), {
         id: toastId,
+        duration: 10_000,
         action: {
+          label: t("install.addToAgents.action"),
+          onClick: () => setSkillsToDeploy([installedId]),
+        },
+        cancel: {
           label: t("install.toast.view"),
-          onClick: () => goToSkill(displayName),
+          onClick: () => {
+            openSkillDetailById(installedId);
+            navigate("/my-skills");
+          },
         },
       });
     } catch (error: unknown) {
@@ -450,10 +451,16 @@ export function InstallSkills() {
     });
   };
 
-  const handleGitPreview = async () => {
-    if (!gitUrl.trim()) return;
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => { leftRef.current = true; };
+  }, []);
+
+  /** `only`: tick just these directories (see `BatchImportDialog.initialSelectedPaths`). */
+  const previewRepo = async (url: string, only?: string[]) => {
+    if (!url) return;
     setGitLoading(true);
-    const url = gitUrl.trim();
     setGitCancelKey(url);
 
     const toastId = toast.loading(t("install.toast.cloning"));
@@ -475,8 +482,13 @@ export function InstallSkills() {
       );
       const preview = await api.previewGitInstall(url);
       toast.dismiss(toastId);
+      if (leftRef.current) {
+        api.cancelGitPreview(preview.temp_dir).catch(() => {});
+        return;
+      }
       setGitPreview(preview);
       setGitPreviewRepoUrl(url);
+      setGitPreviewInitialPaths(only);
     } catch (error: unknown) {
       if (getErrorKind(error) === "cancelled") {
         toast.info(t("install.toast.cancelled"), { id: toastId });
@@ -490,6 +502,24 @@ export function InstallSkills() {
     }
   };
 
+  const knownRepos = useMemo(() => installedRepos(managedSkills), [managedSkills]);
+
+  const handleGitPreview = () => previewRepo(gitUrl.trim());
+
+  // Opened from the library's notice about a repository's new skills.
+  const location = useLocation();
+  const previewedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const request = (location.state as { gitPreview?: api.NewRepoSkills } | null)?.gitPreview;
+    if (!request || previewedForRef.current === location.key) return;
+    previewedForRef.current = location.key;
+    navigate("/install?tab=git", { replace: true });
+    setActiveTab("git");
+    setGitUrl(request.url);
+    void previewRepo(request.url, request.paths);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location]);
+
   const handleBatchPreviewClose = () => {
     if (batchConfirmLoading) return;
     if (gitPreview) {
@@ -497,6 +527,7 @@ export function InstallSkills() {
     }
     setGitPreview(null);
     setGitPreviewRepoUrl(null);
+    setGitPreviewInitialPaths(undefined);
     setLocalBatchPreview(null);
   };
 
@@ -514,7 +545,20 @@ export function InstallSkills() {
             count: summary.deployed_count,
           })}`
         : baseText;
-    toast.success(message);
+    const offerAddToAgents =
+      summary.deployed_count === 0 && summary.installed_skill_ids.length > 0;
+    toast.success(
+      message,
+      offerAddToAgents
+        ? {
+            duration: 10_000,
+            action: {
+              label: t("install.addToAgents.action"),
+              onClick: () => setSkillsToDeploy(summary.installed_skill_ids),
+            },
+          }
+        : undefined
+    );
     if (summary.deploy_skipped.length > 0) {
       const preview = summary.deploy_skipped.slice(0, 3).join("; ");
       const more =
@@ -555,6 +599,7 @@ export function InstallSkills() {
         setGitUrl("");
         setGitPreview(null);
         setGitPreviewRepoUrl(null);
+        setGitPreviewInitialPaths(undefined);
       } else if (localBatchPreview) {
         const summary = await api.confirmLocalBatchImport(
           localBatchPreview.folder_path,
@@ -1054,7 +1099,8 @@ export function InstallSkills() {
                       const owner = skill.source.split("/")[0];
                       const avatarUrl = `https://github.com/${owner}.png?size=32`;
                       const sourceRef = `${skill.source}/${skill.skill_id}`;
-                      const isInstalled = installedSourceRefs.has(sourceRef);
+                      const installedSkill = installedSkillBySourceRef.get(sourceRef);
+                      const isInstalled = Boolean(installedSkill);
 
                       return (
                       <div
@@ -1148,11 +1194,16 @@ export function InstallSkills() {
                                   : skill.installs}
                             </span>
                           )}
-                          {isInstalled ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[13px] leading-4 font-medium text-emerald-600 dark:text-emerald-400">
-                              <Check className="h-3 w-3" />
-                              {t("install.installed")}
-                            </span>
+                          {installedSkill ? (
+                            <button
+                              type="button"
+                              onClick={() => setSkillsToDeploy([installedSkill.id])}
+                              title={t("install.addToAgents.action")}
+                              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                              {t("install.addToAgents.short")}
+                            </button>
                           ) : null}
                         </div>
                       </div>
@@ -1534,6 +1585,27 @@ export function InstallSkills() {
                   </button>
                 )}
               </div>
+              {knownRepos.length > 0 && (
+                <div className="border-t border-border-faint pt-3">
+                  <p className="mb-2 text-[12px] text-muted">{t("install.knownRepos")}</p>
+                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto scrollbar-hide">
+                    {knownRepos.map((repo) => (
+                      <button
+                        key={repo.url}
+                        type="button"
+                        onClick={() => {
+                          void previewRepo(repo.url);
+                        }}
+                        disabled={gitLoading}
+                        className="max-w-full truncate rounded-full bg-surface-hover px-2.5 py-0.5 text-[12px] font-medium text-tertiary transition-colors hover:text-primary disabled:opacity-50"
+                      >
+                        {repo.label}{" "}
+                        <span className="tabular-nums text-muted">{repo.installed.length}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1543,7 +1615,7 @@ export function InstallSkills() {
       {(() => {
         const activeMode = gitPreview ? "git" : localBatchPreview ? "local" : null;
         const sourceRef = gitPreview
-          ? (gitPreviewRepoUrl ?? gitUrl.trim())
+          ? stripGitCredentials(gitPreviewRepoUrl ?? gitUrl.trim())
           : (localBatchPreview?.folder_path ?? "");
         const suggestion = activeMode
           ? suggestSourceLabelAndTags(activeMode, sourceRef)
@@ -1556,6 +1628,7 @@ export function InstallSkills() {
             suggestedName={suggestion.suggestedName}
             suggestedTags={suggestion.suggestedTags}
             previewSkills={gitPreview?.skills ?? localBatchPreview?.skills ?? []}
+            initialSelectedPaths={gitPreview ? gitPreviewInitialPaths : undefined}
             presets={presets}
             allTags={allTags}
             tools={tools}

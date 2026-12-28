@@ -74,6 +74,7 @@ import { SkillProjectsSection } from "./SkillProjectsSection";
 import { SegmentedTabs, type SegmentedTab } from "./SegmentedTabs";
 import { CardActionMenu, type CardAction } from "./CardActionMenu";
 import { SkillTagEditor } from "./SkillTagEditor";
+import { SkillNoteEditor } from "./SkillNoteEditor";
 import { CreatePresetDialog } from "./CreatePresetDialog";
 import { resolveRelativePath } from "../lib/relativeLink";
 import { DetailEmptyPaper, DetailEmptyState, DetailPaper } from "./DetailPaper";
@@ -143,6 +144,8 @@ interface Props {
   /** Resolves true once the tag is added. */
   onAddTag?: (tag: string) => Promise<boolean>;
   onRemoveTag?: (tag: string) => void;
+  /** Persist the local note (stored in skill_notes, never in SKILL.md). */
+  onSaveNote?: (value: string) => void;
   /** Opens the panel directly in three-way Merge Review mode when true. */
   initialMergeReview?: boolean;
   /** Called when leaving Merge Review back to normal detail view. */
@@ -178,6 +181,7 @@ function SkillDetailPanelContent({
   allTags,
   onAddTag,
   onRemoveTag,
+  onSaveNote,
   initialMergeReview,
   onMergeReviewClosed,
 }: Props & { skill: ManagedSkill }) {
@@ -211,6 +215,8 @@ function SkillDetailPanelContent({
   const [createPresetOpen, setCreatePresetOpen] = useState(false);
   const [tagEditing, setTagEditing] = useState(false);
   const [tagValue, setTagValue] = useState("");
+  const [noteEditing, setNoteEditing] = useState(false);
+  const [noteValue, setNoteValue] = useState("");
   const [editingFilePath, setEditingFilePath] = useState<string | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [compactHeaderEl, setCompactHeaderEl] = useState<HTMLDivElement | null>(null);
@@ -681,6 +687,13 @@ function SkillDetailPanelContent({
     }
   };
 
+  const handleSaveNote = (value: string) => {
+    setNoteEditing(false);
+    setNoteValue("");
+    if (value.replace(/[\r\n]/g, " ").trim() === (skill.note ?? "")) return;
+    onSaveNote?.(value);
+  };
+
   const customizedBadge = skill.customized ? (
     <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
       {t("mySkills.customizedBadge")}
@@ -714,10 +727,29 @@ function SkillDetailPanelContent({
   ) : null;
 
   const meta =
-    customizedBadge || tagsMeta ? (
-      <div className="flex flex-wrap items-center gap-1.5">
-        {customizedBadge}
-        {tagsMeta}
+    customizedBadge || tagsMeta || onSaveNote ? (
+      <div className="group flex flex-col gap-1.5">
+        {(customizedBadge || tagsMeta) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {customizedBadge}
+            {tagsMeta}
+          </div>
+        )}
+        {onSaveNote && (
+          <SkillNoteEditor
+            note={skill.note ?? ""}
+            placeholder={t("mySkills.notePlaceholder")}
+            editing={noteEditing}
+            value={noteValue}
+            onValueChange={setNoteValue}
+            onStartEditing={() => { setNoteEditing(true); setNoteValue(skill.note ?? ""); }}
+            onStopEditing={() => { setNoteEditing(false); setNoteValue(""); }}
+            onCommit={handleSaveNote}
+          />
+        )}
+        {onSaveNote && (skill.note || noteEditing) && (
+          <p className="text-[12px] text-muted">{t("mySkills.noteLocalOnly")}</p>
+        )}
       </div>
     ) : null;
 

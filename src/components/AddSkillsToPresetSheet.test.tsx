@@ -67,6 +67,7 @@ const makeSkill = (id: string, preset_ids: string[]): ManagedSkill => ({
   targets: [],
   preset_ids,
   tags: [],
+  note: "",
 });
 
 const skills = [makeSkill("s-in", ["p1"]), makeSkill("s-out-1", []), makeSkill("s-out-2", [])];

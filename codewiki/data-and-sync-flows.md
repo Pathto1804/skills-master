@@ -1,13 +1,14 @@
 # 核心数据模型与同步流程
 
-## 1. SQLite 核心表结构（`migrations.rs` `LATEST_VERSION = 9`）
+## 1. SQLite 核心表结构（`migrations.rs` `LATEST_VERSION = 10`）
 
-> **共用版本边界（`[Fork-009]`）**：SQLite `LATEST_VERSION`（`9`）、`sync_metadata.rs` 的 `SCHEMA_VERSION` / `APP_MIN_VERSION`（`"2.0.0"`）与 `merge/protocol.rs` 的 `MERGE_PROTOCOL_VERSION`（`2`）均与上游共享同一编号体系；Fork 不独立递增，亦不得将 `app_min_version` 与 Fork `0.x` 应用版本号直接比较。
+> **共用版本边界（`[Fork-009]`）**：SQLite `LATEST_VERSION`（`10`，随上游 `v1.46.0` 同步 `skill_notes` 表）、`sync_metadata.rs` 的 `SCHEMA_VERSION` / `APP_MIN_VERSION`（`"2.0.0"`）与 `merge/protocol.rs` 的 `MERGE_PROTOCOL_VERSION`（`2`）均与上游共享同一编号体系；Fork 不独立递增，亦不得将 `app_min_version` 与 Fork `0.x` 应用版本号直接比较。
 
 - `skills`：中央仓库技能主表（`id`、`name`、`source_type`、`source_ref`、`source_revision`、`remote_revision`、`central_path`、`content_hash`、`update_status` 等）。
 - `skill_targets`：全局 Agent 部署记录表（`(skill_id, tool)` 唯一，`target_path`、`mode`、`status`、`source_hash`）。
 - `scenarios` / `scenario_skills` / `scenario_skill_tools` / `active_scenario`：Preset（内部仍称 Scenario）定义、成员关系及 per-skill per-tool 开关。
 - `skill_tags`：技能标签多对多映射。
+- `skill_notes`：技能本机单行备注表（`skill_id` 主键、无外键约束；换行转空格并 trim，空串删行；**仅存于本机 SQLite，不写入 `SKILL.md`、`.skills-manager/` 元数据或 Git 备份**，可跨越 reindex、上游更新与备份恢复保留，删除技能时显式清理）。
 - `projects`：项目工作区（`project`）与独立链接工作区（`linked`）配置。
 - `discovered_skills`、`settings`、`skillssh_cache`：本地扫描缓存、应用配置与市场缓存。`settings` 中 `proxy_mode`（非敏感，`system`/`manual`/`direct`）与加密键 `proxy_url` 共同描述代理配置；`proxy_mode` 缺失或非法时，由 `SkillStore::proxy_config()` 按 `proxy_url` 是否非空推导为 `manual` 或 `system`，`proxy_url` 在模式切换时保留。`git_backup_remote_url` 同样经 AES-256-GCM 加密存储。
 
@@ -27,7 +28,7 @@
 - **显式部署与 `active_scenario` 退场边界（`[Fork-011]`）**：
   - GUI 启动不再调用 `ensure_default_startup_scenario` 创建 `"Default"` Preset 或隐式同步；仅调用 `cleanup_dangling_active_scenario` 清理失效指针，并执行 `resync_targets_to_sync_mode` 对齐既有 `skill_targets` 的同步模式；
   - 设置页开启 Agent 仅更新 `disabled_tools`（零磁盘写操作）；修改 Agent `skills_dir` 时先记录该工具原有的 `skill_targets`、释放旧路径，再仅将原有已部署技能迁移到新路径；
-  - 单技能或批量显式部署（`sync_skill_to_tool`、`unsync_skill_from_tool`、`apply_skills_to_tools`）不再回写 `active_scenario` 的 `scenario_skill_tools`，彻底消除"重启复活"；`active_scenario` 与 `scenario_skill_tools` 表/元数据字段在协议层（`LATEST_VERSION = 9`、`SCHEMA_VERSION = 1`）保持原样兼容，供 Git 备份与 CLI `presets use` / `skills sync` 使用（无 `active_scenario` 且未传 `--preset`/`--sync-preset` 时 CLI 返回明确引导错误）；
+  - 单技能或批量显式部署（`sync_skill_to_tool`、`unsync_skill_from_tool`、`apply_skills_to_tools`）不再回写 `active_scenario` 的 `scenario_skill_tools`，彻底消除"重启复活"；`active_scenario` 与 `scenario_skill_tools` 表/元数据字段在协议层（`LATEST_VERSION = 10`、`SCHEMA_VERSION = 1`）保持原样兼容，供 Git 备份与 CLI `presets use` / `skills sync` 使用（无 `active_scenario` 且未传 `--preset`/`--sync-preset` 时 CLI 返回明确引导错误）；
   - **重叠 Preset 卸载保护与单一数据源**：`PresetBar`、`PresetDeployDialog`（`src/lib/presetOverlap.ts`）与系统托盘（`src-tauri/src/lib.rs` `plan_tray_preset_removal_skills`）在卸载 Preset 时，均跳过仍被其他完全激活（`active`）Preset 持有的共享技能；前端 `AppContext` 统一管理 SQLite `tool_order`（`reorderTools`）与共享 `agentDiskCounts`。
 - **保护机制**：若元数据 `skills/` 为空但中央仓库实际存在 Skill 目录，且 SQLite 库完好（`db_library_is_intact`），则拒绝清空库并从 SQLite 重建元数据；任何持久化功能若遗漏写入 `sync_metadata`，将在下次启动时被覆盖还原。
 
@@ -56,6 +57,8 @@
 - **文件监听静音窗口（`file_watcher.rs`）**：应用自身执行同步/写操作时会激活 `SELF_WRITE_MUTE`（1200ms）并记录写入根路径，过滤自身回声事件；若窗口期内命中其他路径改动则延迟至窗口结束后触发 `app-files-changed`。
 - **自动备份（`auto_backup.rs`）**：中央仓库非 `.git` 变更触发 120s 防抖，失败采用指数退避（最大 `2^5 * 2min`）；退出应用时调用 `commit_on_exit` 做快速本地提交。
 - **对象级三方合并（`core/merge/`）**：默认启用（`merge_engine != "system"`），按 Skill 对象而非文本行做三方合并；遇到真正冲突时保留本地版本并记录到待处理冲突，等待用户在 Backup 页面选择处理策略。
+- **仓库新增技能发现与只读提示（`git_fetcher::compare_subtrees` / `commands/new_repo_skills.rs`）**：更新检查（以及未先检查的 `update_git_skill_internal`）在 `RepoLock` 外通过 `compare_subtrees`（沿用 `ProxyConfig` 三态代理与 `skills-master-subtree-` 临时裸库前缀）比较头提交与已安装修订的技能目录集合；按目录 basename 去重以忽略移动目录，写入 `settings["new_repo_skills"]`（含 dismissed 状态，写盘及 `dismiss` 均持有 `RepoLock`）。仅当用户点击通知条「选择安装」跳转到 `/install?tab=git` 并传入 `gitPreview` 后，在保留右侧 Preset/Tag/Deploy 策展栏的 `BatchImportDialog` 中预勾并置顶新增项（`previewSelections` 仅剥离 `only` 的 `skills?/` 前缀并精确匹配 `skill.rel_path`）；CLI `skills check` 在 `new_in_repo` 中回报。
+- **装完即添加到 Agent（`DeployInstalledDialog.tsx` / `lib/lastAgents.ts`）**：`install_from_skillssh` 返回新安装技能 ID；市场安装、单本地/压缩包安装与未自动部署的批量导入（`deployed_count === 0`）在成功 Toast 中提供「添加到 Agent」入口，打开锁定为部署模式的 `DeployInstalledDialog`（记住上次选用 Agent 于 `skills-master.lastAgents`，自动剔除已禁用/未安装或目标技能已部署的 Agent）。市场卡片已安装项亦提供 `+ Agent` 快捷触发。
 
 ## 5. 更新保护（`held_back_removals`）
 

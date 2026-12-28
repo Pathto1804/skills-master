@@ -24,6 +24,7 @@ interface Options {
   onAfterTagChange?: () => Promise<void> | void;
   onAfterSkillDelete?: (skill: ManagedSkill) => Promise<void> | void;
   onOpenMergeReview?: (skill: ManagedSkill) => void;
+  onSkillRefreshed?: (skillId: string) => void;
 }
 
 export function canRefreshSkill(skill: ManagedSkill): boolean {
@@ -47,6 +48,7 @@ export function useSkillDetailActions({
   onAfterTagChange,
   onAfterSkillDelete,
   onOpenMergeReview,
+  onSkillRefreshed,
 }: Options) {
   const { t } = useTranslation();
   const [checkingSkillId, setCheckingSkillId] = useState<string | null>(null);
@@ -144,6 +146,7 @@ export function useSkillDetailActions({
             toast.info(t("mySkills.updateActions.alreadyUpToDate"));
           }
         }
+        onSkillRefreshed?.(skill.id);
         await refreshManagedSkills();
       } catch (error: unknown) {
         toast.error(getErrorMessage(error, t("common.error")));
@@ -152,7 +155,7 @@ export function useSkillDetailActions({
         setUpdatingSkillId(null);
       }
     },
-    [onOpenMergeReview, refreshManagedSkills, t]
+    [onOpenMergeReview, onSkillRefreshed, refreshManagedSkills, t]
   );
 
   const handleRelinkSource = useCallback(
@@ -236,6 +239,21 @@ export function useSkillDetailActions({
       }
     },
     [onAfterTagChange, refreshManagedSkills, t]
+  );
+
+  /** Persist the local note. Note lives only in skill_notes, never in SKILL.md. */
+  const handleSaveNote = useCallback(
+    async (skill: ManagedSkill, rawValue: string) => {
+      const value = rawValue.replace(/[\r\n]/g, " ").trim();
+      if (value === (skill.note ?? "")) return;
+      try {
+        await api.setSkillNote(skill.id, value);
+        await refreshManagedSkills();
+      } catch (error: unknown) {
+        toast.error(getErrorMessage(error, t("common.error")));
+      }
+    },
+    [refreshManagedSkills, t]
   );
 
   const handleDeleteSkill = useCallback(
@@ -331,6 +349,7 @@ export function useSkillDetailActions({
     handleDetachSource,
     handleAddTag,
     handleRemoveTag,
+    handleSaveNote,
     handleDeleteSkill,
     skillMenuActions,
     confirmPendingRemoval,
