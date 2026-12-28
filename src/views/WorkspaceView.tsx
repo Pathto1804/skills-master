@@ -79,7 +79,8 @@ function WorkspaceSkillCard({
   title: string;
   description?: string | null;
   tags?: WorkspaceSkillCardTag[];
-  status: WorkspaceSkillCardStatus;
+  /** Left out when there is nothing to tell; the actions then sit by the title. */
+  status?: WorkspaceSkillCardStatus | null;
   fileCount?: number;
   active?: boolean;
   actions?: ReactNode;
@@ -144,9 +145,11 @@ function WorkspaceSkillCard({
           </div>
         )}
         <div className="flex shrink-0 items-center gap-2.5">
-          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", status.className)}>
-            {status.label}
-          </span>
+          {status && (
+            <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", status.className)}>
+              {status.label}
+            </span>
+          )}
           {fileCount > 0 && (
             <span className="flex items-center gap-1 text-[12px] text-faint">
               <FileText className="h-3 w-3" />
@@ -193,6 +196,11 @@ function WorkspaceSkillCard({
             {fileCount}
           </span>
         )}
+        {!status && actions && (
+          <div className="-my-1 -mr-1.5 flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[:disabled]:opacity-100">
+            {actions}
+          </div>
+        )}
       </div>
       <div className="px-3.5 pb-3">
         <p className="truncate text-[13px] leading-[18px] text-muted">
@@ -216,12 +224,14 @@ function WorkspaceSkillCard({
           </div>
         )}
       </div>
-      <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
-        <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", status.className)}>
-          {status.label}
-        </span>
-        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
-      </div>
+      {status && (
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
+          <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", status.className)}>
+            {status.label}
+          </span>
+          {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -875,12 +885,12 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
             }}
             disabled={removing}
             title={t("globalWorkspace.localSkills.removeManaged")}
-            className={cn(buttonClassName, "hover:bg-red-500/10 hover:text-red-500")}
+            className={buttonClassName}
           >
             {removing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Trash2 className="h-3.5 w-3.5" />
+              <Unlink className="h-3.5 w-3.5" />
             )}
           </button>
         ) : canDeleteLocal ? (
@@ -1284,8 +1294,11 @@ export function WorkspaceView({ config }: { config: WorkspaceConfig }) {
           )}
         >
           {visibleLocalSkills.map((skill) => {
-            const statusMeta = getLocalStatusMeta(t, skill.sync_status);
             const isManaged = !!skill.center_skill_id && managedLocalIds.has(skill.center_skill_id);
+            // The lit dot already says that all is well.
+            const statusMeta = isManaged && skill.sync_status === "in_sync"
+              ? null
+              : getLocalStatusMeta(t, skill.sync_status);
             const key = localSkillKey(skill);
 
             return (

@@ -455,4 +455,8 @@
      - 保留 Fork 统一系统 git 引擎、`ProxyConfig` 与 `RepoLock`。
      - `core/git_backup.rs` 新增 `delete_snapshot_tag_unlocked(skills_dir, tag)`；`commands/git_backup.rs` 在 `run_sync_blocking` 中引入 `only_tag = !needs_push && status.upstream_health == "healthy" && status.current_snapshot_tag.is_none()`，推送成功后再写入 `snapshot_tag = Some(tag)`，失败且 `only_tag` 时删除本地未推送 tag 防止下次同步误跳过。
      - 同步移植上游 3 个单测（并发竞态重试测试以 `#[cfg(unix)]` 保护）。
-- **影响文件（随批次持续追加）**：`src-tauri/src/core/git_backup.rs`、`src-tauri/src/commands/git_backup.rs`、`codewiki/fork-decisions.md`。
+  2. **Batch 2 — 命令面板搜 Agent/备份、侧栏搜索图标与工作区降噪（上游 `a59b4c6`, `#815`）**：
+     - `platform.ts` 新增 `MOD_KEY`；`Layout.tsx` 托管 `paletteOpen` 并为滚动区域补充 `data-page`；`Sidebar.tsx` 标题旁新增搜索图标按钮（`${MOD_KEY}K` 提示），保留 `agentDiskCounts` 与 `tool_order`。
+     - `CommandPalette.tsx` 改为受控 `open`/`onOpenChange`，监听 `document` 且 `Escape` 调用 `e.stopPropagation()`；新增 `agent` 分组（仅 `installed && enabled`）与 `all-agents`/`backup` 动作；**Agent 路由按 `category` 分流至 `/lobster-workspace/:key` 或 `/global-workspace/:key`，Preset 保持复数 `/presets/:id`**；技能搜索保持名称优先排序并继续匹配 `description` 与 Fork 的 `note`。
+     - `WorkspaceView.tsx` 与 `ProjectDetail.tsx` 对正常状态（已托管且 `in_sync` / 项目 `in_sync`）省略状态胶囊，网格卡片动作浮于标题右侧 hover 显示；`WorkspaceView` 托管技能移除图标改用 `Unlink`（中性 hover）以区分本地删除 `Trash2`。
+- **影响文件（随批次持续追加）**：`src-tauri/src/core/git_backup.rs`、`src-tauri/src/commands/git_backup.rs`、`src/lib/platform.ts`、`src/components/{CommandPalette,CommandPalette.test,Layout,Sidebar,Sidebar.test}.tsx`、`src/views/{WorkspaceView,WorkspaceView.test,ProjectDetail}.tsx`、`src/i18n/{en,zh}.json`、`codewiki/{modules,fork-decisions}.md`。

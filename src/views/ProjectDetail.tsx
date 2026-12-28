@@ -1333,7 +1333,7 @@ export function ProjectDetail() {
               skill.status === "project_newer" ||
               skill.status === "center_newer" ||
               skill.status === "diverged";
-            const statusMeta = getSyncStatusMeta(t, skill.status);
+            const statusMeta = skill.status === "in_sync" ? null : getSyncStatusMeta(t, skill.status);
             const assignedAgents = getAssignedAgents(skill.variants);
 
             if (viewMode === "grid") {
@@ -1406,9 +1406,11 @@ export function ProjectDetail() {
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-border-faint px-3.5 py-2.5">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
-                        {statusMeta.label}
-                      </span>
+                      {statusMeta && (
+                        <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
+                          {statusMeta.label}
+                        </span>
+                      )}
                       {skill.enabledCount === 0 && (
                         <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[12px] font-medium text-red-600 dark:text-red-300">
                           {t("project.disabled")}
@@ -1548,9 +1550,11 @@ export function ProjectDetail() {
                 )}
 
                 <div className="flex shrink-0 items-center gap-2.5">
-                  <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
-                    {statusMeta.label}
-                  </span>
+                  {statusMeta && (
+                    <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-medium", statusMeta.className)}>
+                      {statusMeta.label}
+                    </span>
+                  )}
                   {skill.enabledCount === 0 && (
                     <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[12px] font-medium text-red-600 dark:text-red-300">
                       {t("project.disabled")}

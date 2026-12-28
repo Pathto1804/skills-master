@@ -55,9 +55,11 @@
     }
   },
   "commandPalette": {
-    "placeholder": "Jump to skill, preset, project, action…",
+    "open": "Search and jump",
+    "placeholder": "Jump to skill, agent, preset, project, action…",
     "empty": "No matches. Try a different query.",
     "skills": "Skills",
+    "agents": "Agents",
     "presets": "Presets",
     "projects": "Projects",
     "actions": "Actions",

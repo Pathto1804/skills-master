@@ -342,3 +342,40 @@ describe("WorkspaceView shared folders", () => {
     }
   });
 });
+
+describe("WorkspaceView status pill noise reduction", () => {
+  it("omits the in-sync pill for managed skills and keeps it for unmanaged copies", async () => {
+    const originalLocal = [...mocks.localSkills];
+    const inSync = "globalWorkspace.localSkills.status.inSync";
+    try {
+      mocks.localSkills.splice(0, mocks.localSkills.length, {
+        ...originalLocal[0],
+        name: "Ours",
+        center_skill_id: "managed-1",
+        sync_status: "in_sync",
+      });
+      const managed = mount(<WorkspaceView config={CODING_WORKSPACE_CONFIG} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(managed.textContent).toContain("Ours");
+      expect(managed.textContent).not.toContain(inSync);
+      await cleanup();
+
+      mocks.localSkills.splice(0, mocks.localSkills.length, {
+        ...originalLocal[0],
+        name: "Theirs",
+        center_skill_id: "unmanaged-id",
+        sync_status: "in_sync",
+      });
+      const unmanaged = mount(<WorkspaceView config={CODING_WORKSPACE_CONFIG} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(unmanaged.textContent).toContain("Theirs");
+      expect(unmanaged.textContent).toContain(inSync);
+    } finally {
+      mocks.localSkills.splice(0, mocks.localSkills.length, ...originalLocal);
+    }
+  });
+});
