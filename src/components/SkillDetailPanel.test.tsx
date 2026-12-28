@@ -312,7 +312,11 @@ async function waitFor<T>(fn: () => T | null | undefined): Promise<T> {
 
 async function renderPanel(
   target: ManagedSkill = skill,
-  extra?: { workspaceLocalContext?: WorkspaceLocalContext | null; onAgentTargetsChanged?: () => void }
+  extra?: {
+    workspaceLocalContext?: WorkspaceLocalContext | null;
+    onAgentTargetsChanged?: () => void;
+    onSaveNote?: (value: string) => void;
+  }
 ) {
   await act(async () =>
     root.render(
@@ -324,6 +328,7 @@ async function renderPanel(
         projects={[]}
         workspaceLocalContext={extra?.workspaceLocalContext}
         onAgentTargetsChanged={extra?.onAgentTargetsChanged}
+        onSaveNote={extra?.onSaveNote}
       />
     )
   );
@@ -1049,5 +1054,36 @@ describe("SkillDetailPanel source diff edit shortcut", () => {
     );
     await act(async () => editBtn.click());
     await waitFor(() => document.body.querySelector("[data-testid=mock-code-editor]"));
+  });
+
+  it("renders customizedBadge, SkillNoteEditor, and local-only hint and calls onSaveNote on submit", async () => {
+    const onSaveNote = vi.fn();
+    await renderPanel(
+      { ...gitSkill, customized: true, has_baseline: true, note: "for PDFs" },
+      { onSaveNote }
+    );
+    expect(document.body.textContent).toContain("mySkills.customizedBadge");
+    expect(document.body.textContent).toContain("mySkills.noteLocalOnly");
+
+    const noteBtn = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.textContent === "for PDFs"
+    )!;
+    expect(noteBtn).toBeDefined();
+    await act(async () => noteBtn.click());
+
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[placeholder="mySkills.notePlaceholder"]'
+    )!;
+    expect(input).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "updated note");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onSaveNote).toHaveBeenCalledTimes(1);
+    expect(onSaveNote).toHaveBeenCalledWith("updated note");
   });
 });

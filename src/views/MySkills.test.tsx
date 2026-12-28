@@ -245,3 +245,43 @@ describe("MySkills filtering and sorting", () => {
     }
   });
 });
+
+describe("MySkills local notes", () => {
+  it("matches note in search, prefers note in list view with description title, and opens inline editor from menu", async () => {
+    const originalBeta = app.managedSkills[0];
+    app.managedSkills = [
+      { ...originalBeta, note: "for PDF forms" },
+      app.managedSkills[1],
+    ];
+    try {
+      const node = await render("list");
+
+      const noteParagraph = Array.from(node.querySelectorAll("p")).find(
+        (p) => p.textContent === "for PDF forms"
+      );
+      expect(noteParagraph).toBeDefined();
+      expect(noteParagraph?.getAttribute("title")).toBe("beta desc");
+
+      const searchInput = node.querySelector<HTMLInputElement>("input[type='text']")!;
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(searchInput, "PDF forms");
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(renderedSkillHeadings(node)).toEqual(["beta"]);
+
+      const menuBtn = node.querySelector<HTMLButtonElement>('[aria-label="mySkills.moreActions"]')!;
+      click(menuBtn);
+      const editNoteBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.editNote")
+      );
+      expect(editNoteBtn).toBeDefined();
+      click(editNoteBtn!);
+      const inlineInput = node.querySelector<HTMLInputElement>('input[placeholder="mySkills.notePlaceholder"]');
+      expect(inlineInput).not.toBeNull();
+      expect(inlineInput?.value).toBe("for PDF forms");
+    } finally {
+      app.managedSkills = [originalBeta, app.managedSkills[1]];
+    }
+  });
+});

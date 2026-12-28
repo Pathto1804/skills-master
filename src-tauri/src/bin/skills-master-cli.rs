@@ -94,13 +94,12 @@ struct SkillsArgs {
 
 #[derive(Subcommand, Debug)]
 enum SkillsCommand {
-    /// `deployed_to` is checked on disk: a copy deleted by hand, or left in a
-    /// folder the agent no longer reads, is not listed. `enabled` is a legacy
-    /// field and says nothing about deployment. `children` names the skills
-    /// nested inside a bundle's folder, and is absent when there are none; they
-    /// are not library skills, so other commands take the bundle's name. A whole
-    /// library is a lot of text, mostly descriptions: filter it, or pick the
-    /// fields you need.
+    /// `deployed_to` lists agents whose recorded `skill_targets` entry has
+    /// `status == "ok"`. `enabled` is a legacy field and says nothing about
+    /// deployment. `children` names the skills nested inside a bundle's folder,
+    /// and is absent when there are none; they are not library skills, so other
+    /// commands take the bundle's name. A whole library is a lot of text,
+    /// mostly descriptions: filter it, or pick the fields you need.
     List {
         /// Match in name, description or `children`
         #[arg(long)]
