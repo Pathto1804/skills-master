@@ -103,6 +103,10 @@ const app = {
   projects: [],
   loading: false,
   detailSkillId: null,
+  heldBackIds: [] as string[],
+  setHeldBackIds: vi.fn((next: string[] | ((prev: string[]) => string[])) => {
+    app.heldBackIds = typeof next === "function" ? next(app.heldBackIds) : next;
+  }),
   openSkillDetailById: mocks.openDetail,
   closeSkillDetail: vi.fn(),
   refreshPresets: vi.fn(),
@@ -114,6 +118,7 @@ const app = {
 beforeEach(() => {
   vi.clearAllMocks();
   forgetSessionState(LIBRARY_FILTERS);
+  app.heldBackIds = [];
   mocks.invoke.mockImplementation(async (cmd: string) => {
     if (cmd === "get_settings" || cmd === "git_backup_status") return null;
     return [];
@@ -286,6 +291,154 @@ describe("MySkills local notes", () => {
       expect(inlineInput?.value).toBe("for PDF forms");
     } finally {
       app.managedSkills = [originalBeta, app.managedSkills[1]];
+    }
+  });
+});
+
+describe("MySkills Batch 4 final review regressions", () => {
+  it("renders HeldBackDialog before ConfirmDialog and drops an id once refreshed", async () => {
+    const originalSkills = app.managedSkills;
+    const updatable = {
+      ...originalSkills[0],
+      id: "beta",
+      source_type: "git",
+      source_ref: "https://github.com/acme/repo",
+      update_status: "update_available" as const,
+      customized: false,
+    };
+    app.managedSkills = [updatable, originalSkills[1]];
+    app.heldBackIds = ["beta"];
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "update_skill") {
+        return {
+          skill: { ...updatable, update_status: "up_to_date" },
+          content_changed: true,
+          pending_removals: [],
+          removal_approval: null,
+        };
+      }
+      if (cmd === "get_settings" || cmd === "git_backup_status") return null;
+      return [];
+    });
+    try {
+      const node = await render("grid");
+      // Click the Update button inside HeldBackDialog -> should invoke update_skill and clear heldBackIds
+      const heldBackHeading = Array.from(node.querySelectorAll("h2")).find((h) =>
+        h.textContent?.includes("mySkills.heldBack.title")
+      );
+      expect(heldBackHeading).toBeDefined();
+      const heldBackContainer = heldBackHeading!.closest(".fixed");
+      const updateBtn = Array.from(heldBackContainer!.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.heldBack.update")
+      )!;
+      await act(async () => {
+        updateBtn.click();
+        await Promise.resolve();
+      });
+      expect(app.setHeldBackIds).toHaveBeenCalled();
+      expect(app.heldBackIds).toEqual([]);
+    } finally {
+      app.managedSkills = originalSkills;
+      app.heldBackIds = [];
+    }
+  });
+
+  it("places HeldBackDialog before pendingRemoval ConfirmDialog in DOM order", async () => {
+    const originalSkills = app.managedSkills;
+    const updatable = {
+      ...originalSkills[0],
+      id: "beta",
+      source_type: "git",
+      source_ref: "https://github.com/acme/repo",
+      update_status: "update_available" as const,
+      customized: false,
+    };
+    app.managedSkills = [updatable, originalSkills[1]];
+    app.heldBackIds = ["beta"];
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "update_skill") {
+        return {
+          skill: updatable,
+          content_changed: false,
+          pending_removals: [{ location: "library", path: "old.md" }],
+          removal_approval: "tok",
+        };
+      }
+      if (cmd === "get_settings" || cmd === "git_backup_status") return null;
+      return [];
+    });
+    try {
+      const node = await render("grid");
+      const updateBtn = Array.from(node.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.heldBack.update")
+      )!;
+      await act(async () => {
+        updateBtn.click();
+        await Promise.resolve();
+      });
+      const heldBackHeading = Array.from(node.querySelectorAll("h2")).find((h) =>
+        h.textContent?.includes("mySkills.heldBack.title")
+      )!;
+      const confirmHeading = Array.from(node.querySelectorAll("h2")).find((h) =>
+        h.textContent?.includes("mySkills.updateActions.removalTitle")
+      )!;
+      expect(heldBackHeading).toBeDefined();
+      expect(confirmHeading).toBeDefined();
+      expect(
+        Boolean(heldBackHeading.compareDocumentPosition(confirmHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+    } finally {
+      app.managedSkills = originalSkills;
+      app.heldBackIds = [];
+    }
+  });
+
+  it("includes updatesOnly in hasActiveFilters/clearFilters and prunes stale channel/source filters", async () => {
+    const originalSkills = app.managedSkills;
+    const updatable = {
+      ...originalSkills[0],
+      id: "beta",
+      source_type: "git",
+      source_ref: "https://github.com/acme/repo",
+      update_status: "update_available" as const,
+    };
+    const localAlpha = { ...originalSkills[1], source_type: "local", source_ref: null };
+    app.managedSkills = [updatable, localAlpha];
+    try {
+      const node = await render("grid");
+      // Filter to updatesOnly -> alpha hidden, beta shown
+      const updatesChip = Array.from(node.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.updatesOnly")
+      )!;
+      click(updatesChip);
+      expect(renderedSkillHeadings(node)).toEqual(["beta"]);
+
+      // Make list empty by removing updatable status -> clear filters button must appear (hasActiveFilters includes updatesOnly)
+      app.managedSkills = [{ ...updatable, update_status: "up_to_date" as const }, localAlpha];
+      await render("grid");
+      expect(renderedSkillHeadings(node)).toEqual(["mySkills.noSkills"]);
+      const clearBtn = Array.from(node.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.clearFilters")
+      );
+      expect(clearBtn).toBeDefined();
+      click(clearBtn!);
+      expect(renderedSkillHeadings(node)).toEqual(["alpha", "beta"]);
+
+      // Pick git channel, then remove all git skills -> stale channel filter is pruned so alpha stays visible
+      const filterTrigger = Array.from(node.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.filterMenu.label")
+      )!;
+      click(filterTrigger);
+      const gitRow = Array.from(node.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("mySkills.sourceFilter.git")
+      )!;
+      click(gitRow);
+      expect(renderedSkillHeadings(node)).toEqual(["beta"]);
+      app.managedSkills = [localAlpha];
+      await render("grid");
+      expect(renderedSkillHeadings(node)).toEqual(["alpha"]);
+    } finally {
+      app.managedSkills = originalSkills;
     }
   });
 });

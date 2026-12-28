@@ -25,7 +25,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { cn } from "../utils";
+import { cn, keepAvailable } from "../utils";
 import { useApp } from "../context/AppContext";
 import { useSkillViewMode } from "../hooks/useSkillViewMode";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -73,9 +73,11 @@ import {
   type PresetFilterCandidate,
 } from "../components/PresetPicker";
 import { TagFilterPills } from "../components/TagFilterPills";
+import { channelCandidates } from "../lib/skillChannels";
 import {
   buildSourceGroups,
   getSkillSourceInfo,
+  sourceCandidates,
 } from "../lib/skillSource";
 
 type LibraryFilterMode = "all" | "deployed" | "undeployed";
@@ -189,6 +191,9 @@ export function MySkills() {
       setMergeReviewSkillId(skill.id);
       openSkillDetailById(skill.id);
     },
+    onSkillRefreshed: (skillId) => {
+      setHeldBackIds((prev) => prev.filter((id) => id !== skillId));
+    },
   });
 
   const presetById = useMemo(
@@ -249,6 +254,14 @@ export function MySkills() {
     setTagFilters((prev) => pruneStaleTagFilters(prev, available, hasUntagged));
   }, [allTags, skills, setTagFilters]);
 
+  useEffect(() => {
+    if (skills.length === 0) return;
+    const availableChannels = channelCandidates(skills).map((c) => c.key);
+    const availableSources = sourceCandidates(skills).map((c) => c.key);
+    setChannelFilters((prev) => keepAvailable(prev, availableChannels));
+    setSourceSelection((prev) => keepAvailable(prev, availableSources));
+  }, [skills, setChannelFilters, setSourceSelection]);
+
   // Close the tag context menu on Escape (click-outside is handled by its backdrop).
   useEffect(() => {
     if (!tagMenu) return;
@@ -290,7 +303,8 @@ export function MySkills() {
     sourceSelection.size > 0 ||
     presetSelection.size > 0 ||
     filterMode !== "all" ||
-    customizedOnly;
+    customizedOnly ||
+    updatesOnly;
   const clearFilters = () => {
     setSearch("");
     setChannelFilters(new Set());
@@ -299,6 +313,7 @@ export function MySkills() {
     setPresetSelection(new Set());
     setFilterMode("all");
     setCustomizedOnly(false);
+    setUpdatesOnly(false);
   };
 
   const skillDisplayNames = useMemo(() => {
@@ -1786,6 +1801,19 @@ export function MySkills() {
         onSaveNote={selectedSkill ? (value) => { void handleSaveNote(selectedSkill, value); } : undefined}
       />
 
+      <HeldBackDialog
+        skills={heldBackIds
+          .map((id) => skills.find((s) => s.id === id))
+          .filter((s): s is ManagedSkill => Boolean(s))
+          .map((s) => ({ id: s.id, name: skillDisplayNames.get(s.id) || s.name }))}
+        updatingId={updatingSkillId}
+        covered={pendingRemoval !== null || customizedUpdateConfirm !== null}
+        onUpdate={(skillId) => {
+          const target = skills.find((s) => s.id === skillId);
+          if (target) void handleRefreshSkill(target);
+        }}
+        onClose={() => setHeldBackIds([])}
+      />
       <ConfirmDialog
         open={customizedUpdateConfirm !== null}
         tone="warning"
@@ -1829,21 +1857,8 @@ export function MySkills() {
           r.location === "library" ? r.path : `${r.location}: ${r.path}`
         )}
         confirmLabel={t("mySkills.updateActions.removalConfirm")}
-        onClose={() => setPendingRemoval(null)}
+        onClose={() => setPendingRemoval((now) => (now === pendingRemoval ? null : now))}
         onConfirm={confirmPendingRemoval}
-      />
-      <HeldBackDialog
-        skills={heldBackIds
-          .map((id) => skills.find((s) => s.id === id))
-          .filter((s): s is ManagedSkill => Boolean(s))
-          .map((s) => ({ id: s.id, name: skillDisplayNames.get(s.id) || s.name }))}
-        updatingId={updatingSkillId}
-        covered={pendingRemoval !== null || customizedUpdateConfirm !== null}
-        onUpdate={(skillId) => {
-          const target = skills.find((s) => s.id === skillId);
-          if (target) void handleRefreshSkill(target);
-        }}
-        onClose={() => setHeldBackIds([])}
       />
       <ConfirmDialog
         open={batchDeleteConfirm}

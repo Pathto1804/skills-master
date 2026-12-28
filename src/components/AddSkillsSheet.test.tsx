@@ -138,6 +138,9 @@ describe("AddSkillsSheet", () => {
       b.textContent?.includes("addFromLibrary.presetPicker.label")
     )!;
     act(() => presetTrigger.click());
+    const presetMenu = document.body.querySelector<HTMLElement>(".w-64.shadow-2xl");
+    expect(presetMenu).not.toBeNull();
+    expect(presetMenu!.className).toContain("right-0");
     const testingRow = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Testing")
     )!;

@@ -16,6 +16,7 @@ interface Props {
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   unassignedCount?: number;
+  align?: "left" | "right";
   className?: string;
 }
 
@@ -28,6 +29,7 @@ export function PresetPicker({
   selected,
   onChange,
   unassignedCount,
+  align = "left",
   className,
 }: Props) {
   const { t } = useTranslation();
@@ -75,7 +77,12 @@ export function PresetPicker({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-50 mt-1 max-h-72 w-64 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface py-1 shadow-2xl">
+          <div
+            className={cn(
+              "absolute top-full z-50 mt-1 max-h-72 w-64 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface py-1 shadow-2xl",
+              align === "right" ? "right-0" : "left-0"
+            )}
+          >
             {selected.size > 0 && (
               <button
                 type="button"

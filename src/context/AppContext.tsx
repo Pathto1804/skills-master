@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { AppUpdateInfo, ManagedSkill, Project, Preset, ToolInfo } from "../lib/tauri";
 import * as api from "../lib/tauri";
@@ -39,7 +39,7 @@ interface AppState {
   openSkillDetailById: (skillId: string) => void;
   closeSkillDetail: () => void;
   setSkillsToDeploy: (skillIds: string[] | null) => void;
-  setHeldBackIds: (skillIds: string[]) => void;
+  setHeldBackIds: Dispatch<SetStateAction<string[]>>;
   /** Navigate to the library with session filters cleared so target skills are visible. */
   openLibrary: () => void;
 }

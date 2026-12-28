@@ -754,6 +754,7 @@ function AddSkillsSheetBody({ onClose, target, managedSkills, presets: presetsPr
               candidates={presetOptions}
               selected={presetSelection}
               onChange={setPresetSelection}
+              align="right"
             />
           </div>
 
