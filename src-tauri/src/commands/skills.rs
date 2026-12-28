@@ -185,10 +185,9 @@ pub struct BatchUpdateSkillsResult {
     pub refreshed: usize,
     pub unchanged: usize,
     pub failed: Vec<String>,
-    /// Skills left alone because updating would have removed files the new
-    /// version does not have. Named so the user can go and look, rather than
-    /// wondering why the badge did not clear.
-    pub held_back: Vec<String>,
+    /// Ids of skills left alone because updating would have removed or
+    /// overwritten files. The user goes through them one by one.
+    pub held_back_ids: Vec<String>,
     /// Skills skipped because they have local customizations against their
     /// baseline.
     pub skipped_customized: Vec<String>,
@@ -2489,7 +2488,7 @@ pub fn batch_update_skills_internal(
     let mut unchanged = 0usize;
     let mut source_gone = Vec::new();
     let mut failed = Vec::new();
-    let mut held_back = Vec::new();
+    let mut held_back_ids = Vec::new();
     let mut skipped_customized = Vec::new();
 
     for skill_id in skill_ids {
@@ -2527,7 +2526,7 @@ pub fn batch_update_skills_internal(
                         // Held back rather than applied: it would have taken
                         // away files the new version does not have, and a
                         // batch has nobody to ask.
-                        held_back.push(skill.name.clone());
+                        held_back_ids.push(skill_id.clone());
                     }
                     Ok(result) => {
                         if result.content_changed {
@@ -2544,7 +2543,7 @@ pub fn batch_update_skills_internal(
                 log_reimport_outcome(store, skill_id, outcome.as_ref());
                 match outcome {
                     Ok(result) if !result.pending_removals.is_empty() => {
-                        held_back.push(skill.name.clone());
+                        held_back_ids.push(skill_id.clone());
                     }
                     Ok(_) => refreshed += 1,
                     Err(err) => failed.push(format!("{}: {}", skill.name, err.message)),
@@ -2559,7 +2558,7 @@ pub fn batch_update_skills_internal(
         refreshed,
         unchanged,
         failed,
-        held_back,
+        held_back_ids,
         skipped_customized,
     })
 }

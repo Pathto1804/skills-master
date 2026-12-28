@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, cleanup } from "../test-utils/mount";
 import type { ManagedSkill, Preset } from "../lib/tauri";
 import { MySkills } from "./MySkills";
+import { forgetSessionState, LIBRARY_FILTERS } from "../hooks/useSessionState";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openDetail: vi.fn(), navigate: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -112,6 +113,7 @@ const app = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  forgetSessionState(LIBRARY_FILTERS);
   mocks.invoke.mockImplementation(async (cmd: string) => {
     if (cmd === "get_settings" || cmd === "git_backup_status") return null;
     return [];

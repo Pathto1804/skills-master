@@ -39,6 +39,7 @@ import { MultiSelectToolbar } from "../components/MultiSelectToolbar";
 import { BatchTagDialog } from "../components/BatchTagDialog";
 import { BatchPresetDialog } from "../components/BatchPresetDialog";
 import { BatchSyncAgentDialog, type BatchSyncAgentMode } from "../components/BatchSyncAgentDialog";
+import { HeldBackDialog } from "../components/HeldBackDialog";
 import { CreatePresetDialog } from "../components/CreatePresetDialog";
 import { SkillGroupHeader } from "../components/SkillGroupHeader";
 import { AgentDots } from "../components/AgentDots";
@@ -64,19 +65,17 @@ import {
   UNTAGGED_GROUP_KEY,
   type SkillGroup,
 } from "../lib/skillGroups";
-import { channelsForSkills } from "../lib/skillChannels";
-import { ChannelPills } from "../components/ChannelPills";
+import { LIBRARY_FILTERS, useSessionState } from "../hooks/useSessionState";
+import { FilterMenu } from "../components/FilterMenu";
 import {
   PresetPicker,
   UNASSIGNED_PRESET_FILTER,
   type PresetFilterCandidate,
 } from "../components/PresetPicker";
-import { SourcePicker } from "../components/SourcePicker";
 import { TagFilterPills } from "../components/TagFilterPills";
 import {
   buildSourceGroups,
   getSkillSourceInfo,
-  sourceCandidates,
 } from "../lib/skillSource";
 
 type LibraryFilterMode = "all" | "deployed" | "undeployed";
@@ -104,6 +103,8 @@ export function MySkills() {
     detailSkillId,
     openSkillDetailById,
     closeSkillDetail,
+    heldBackIds = [],
+    setHeldBackIds = () => {},
     projects,
     refreshProjects,
   } = useApp();
@@ -116,22 +117,23 @@ export function MySkills() {
   // keeps its default: a group of one starts open, since collapsing it by
   // default would hide the only skill it holds without saving a row.
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
-  const [sourceSelection, setSourceSelection] = useState<Set<string>>(new Set());
-  const [presetSelection, setPresetSelection] = useState<Set<string>>(new Set());
-  const [filterMode, setFilterMode] = useState<LibraryFilterMode>("all");
-  const [customizedOnly, setCustomizedOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<LibrarySortBy>("name");
+  const [sourceSelection, setSourceSelection] = useSessionState<Set<string>>(`${LIBRARY_FILTERS}sources`, new Set());
+  const [presetSelection, setPresetSelection] = useSessionState<Set<string>>(`${LIBRARY_FILTERS}presets`, new Set());
+  const [filterMode, setFilterMode] = useSessionState<LibraryFilterMode>(`${LIBRARY_FILTERS}mode`, "all");
+  const [customizedOnly, setCustomizedOnly] = useSessionState<boolean>(`${LIBRARY_FILTERS}customized`, false);
+  const [updatesOnly, setUpdatesOnly] = useSessionState<boolean>(`${LIBRARY_FILTERS}updates`, false);
+  const [sortBy, setSortBy] = useSessionState<LibrarySortBy>(`${LIBRARY_FILTERS}sort`, "name");
   // Which channel (`source_type`) a skill came through — git, skills.sh, a
   // site, a local install, an import. Distinct from the Source grouping below.
-  const [channelFilters, setChannelFilters] = useState<Set<string>>(new Set());
-  const [tagFilters, setTagFilters] = useState<Set<string>>(new Set());
+  const [channelFilters, setChannelFilters] = useSessionState<Set<string>>(`${LIBRARY_FILTERS}channels`, new Set());
+  const [tagFilters, setTagFilters] = useSessionState<Set<string>>(`${LIBRARY_FILTERS}tags`, new Set());
   const [allTags, setAllTags] = useState<string[]>([]);
   // Tag management from the filter bar (#233): right-click a tag pill to
   // rename (dialog) or delete (confirm). Left-click stays "filter only".
   const [tagMenu, setTagMenu] = useState<{ tag: string; x: number; y: number } | null>(null);
   const [tagToRename, setTagToRename] = useState<string | null>(null);
   const [tagToDelete, setTagToDelete] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useSessionState(`${LIBRARY_FILTERS}search`, "");
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchTagDialogOpen, setBatchTagDialogOpen] = useState(false);
   const [batchPresetDialogOpen, setBatchPresetDialogOpen] = useState(false);
@@ -209,7 +211,7 @@ export function MySkills() {
       }
       return changed ? next : prev;
     });
-  }, [loading, presetById]);
+  }, [loading, presetById, setPresetSelection]);
 
   // Skills with an unresolved sync conflict get a "needs attention" badge
   // that jumps to the Backup page (merge-engine design §4 UI).
@@ -245,7 +247,7 @@ export function MySkills() {
     const hasUntagged = skills.some((skill) => skill.tags.length === 0);
     const available = [...allTags, ...skills.flatMap((skill) => skill.tags)];
     setTagFilters((prev) => pruneStaleTagFilters(prev, available, hasUntagged));
-  }, [allTags, skills]);
+  }, [allTags, skills, setTagFilters]);
 
   // Close the tag context menu on Escape (click-outside is handled by its backdrop).
   useEffect(() => {
@@ -264,19 +266,13 @@ export function MySkills() {
     return next;
   };
 
-  // The Channel pills: the known channels always, plus any this build does not
-  // name, so a skill is never unreachable by the filter that claims to list it.
-  const channels = useMemo(() => channelsForSkills(skills), [skills]);
-
-  // Whether the untagged pill has anything to filter: an empty pill would lie.
-  const hasUntaggedSkill = useMemo(() => skills.some((s) => s.tags.length === 0), [skills]);
   const hasCustomizedSkill = useMemo(() => skills.some((s) => Boolean(s.customized)), [skills]);
 
   useEffect(() => {
     if (!hasCustomizedSkill && customizedOnly) {
       setCustomizedOnly(false);
     }
-  }, [hasCustomizedSkill, customizedOnly]);
+  }, [hasCustomizedSkill, customizedOnly, setCustomizedOnly]);
 
   // One definition of "a search is in progress": the same normalization that
   // decides which skills match, so a query of `-` or `_` cannot open every
@@ -326,7 +322,6 @@ export function MySkills() {
 
   const {
     filtered,
-    sourceOptions,
     presetOptions,
     unassignedCount,
     preSelectionSourceGroups,
@@ -352,6 +347,7 @@ export function MySkills() {
       }
 
       if (customizedOnly && !skill.customized) return false;
+      if (updatesOnly && !(skill.update_status === "update_available" && canRefresh(skill))) return false;
 
       if (filterMode === "deployed") return skill.targets.length > 0;
       if (filterMode === "undeployed") return skill.targets.length === 0;
@@ -380,11 +376,8 @@ export function MySkills() {
       return matchUnassigned || matchPreset;
     };
 
-    // Source candidates exclude sourceSelection so switching sources remains possible,
-    // while Preset candidates exclude presetSelection so switching presets remains possible.
     const sourceCandidateBase = baseFiltered.filter(matchesPreset).sort(compareSkills);
     const groups = buildSourceGroups(sourceCandidateBase);
-    const candidates = sourceCandidates(sourceCandidateBase);
 
     const presetCandidateBase =
       sourceSelection.size === 0
@@ -418,7 +411,6 @@ export function MySkills() {
 
     return {
       filtered: finalFiltered,
-      sourceOptions: candidates,
       presetOptions: presetCandidates,
       unassignedCount: unassigned,
       preSelectionSourceGroups: groups,
@@ -434,6 +426,8 @@ export function MySkills() {
     presetSelection,
     filterMode,
     customizedOnly,
+    updatesOnly,
+    canRefresh,
     sortBy,
   ]);
 
@@ -736,13 +730,8 @@ export function MySkills() {
       if (result.unchanged > 0) {
         toast.info(t("mySkills.batchAlreadyUpToDate", { count: result.unchanged }));
       }
-      if (result.held_back.length > 0) {
-        toast.warning(
-          t("mySkills.batchHeldBack", {
-            count: result.held_back.length,
-            names: result.held_back.slice(0, 3).join("、"),
-          })
-        );
+      if (result.held_back_ids.length > 0) {
+        setHeldBackIds(result.held_back_ids);
       }
       if (result.skipped_customized && result.skipped_customized.length > 0) {
         toast.warning(
@@ -806,13 +795,8 @@ export function MySkills() {
       if (result.unchanged > 0) {
         toast.info(t("mySkills.batchAlreadyUpToDate", { count: result.unchanged }));
       }
-      if (result.held_back.length > 0) {
-        toast.warning(
-          t("mySkills.batchHeldBack", {
-            count: result.held_back.length,
-            names: result.held_back.slice(0, 3).join("、"),
-          })
-        );
+      if (result.held_back_ids.length > 0) {
+        setHeldBackIds(result.held_back_ids);
       }
       if (result.skipped_customized && result.skipped_customized.length > 0) {
         toast.warning(
@@ -1214,17 +1198,15 @@ export function MySkills() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 px-1 -mt-2 -mb-3">
-        <ChannelPills
-          channels={channels}
-          selected={channelFilters}
-          onToggle={(channel) => setChannelFilters(toggleFilter(channelFilters, channel))}
-          className="gap-1"
-        />
-        <SourcePicker
-          candidates={sourceOptions}
-          selected={sourceSelection}
-          onChange={setSourceSelection}
+      <div className="flex items-start gap-1.5 px-1 -mt-2 -mb-3">
+        <FilterMenu
+          skills={skills}
+          channels={channelFilters}
+          sources={sourceSelection}
+          onChange={(channels, sources) => {
+            setChannelFilters(channels);
+            setSourceSelection(sources);
+          }}
         />
         <PresetPicker
           candidates={presetOptions}
@@ -1232,13 +1214,28 @@ export function MySkills() {
           onChange={setPresetSelection}
           unassignedCount={unassignedCount}
         />
+        {(availableUpdateCount > 0 || updatesOnly) && (
+          <button
+            type="button"
+            aria-pressed={updatesOnly}
+            onClick={() => setUpdatesOnly((prev) => !prev)}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors tabular-nums",
+              updatesOnly
+                ? "border-accent-border bg-accent-bg text-accent-light"
+                : "border-border-subtle bg-surface text-muted hover:bg-surface-hover hover:text-secondary"
+            )}
+          >
+            {t("mySkills.updatesOnly", { count: availableUpdateCount })}
+          </button>
+        )}
         {hasCustomizedSkill && (
           <button
             type="button"
             aria-pressed={customizedOnly}
             onClick={() => setCustomizedOnly((prev) => !prev)}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+              "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
               customizedOnly
                 ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 : "border-border-subtle bg-surface text-muted hover:bg-surface-hover hover:text-secondary"
@@ -1247,15 +1244,15 @@ export function MySkills() {
             {t("mySkills.customizedBadge")}
           </button>
         )}
-        {(allTags.length > 0 || hasUntaggedSkill) && (
+        {allTags.length > 0 && (
           <>
-            <span className="mx-0.5 h-3 w-px bg-border-subtle" />
+            <span className="mx-0.5 mt-1.5 h-3 w-px shrink-0 bg-border-subtle" />
             <TagFilterPills
               tags={allTags}
               selected={tagFilters}
               onToggle={(tag) => setTagFilters(toggleFilter(tagFilters, tag))}
               onClear={() => setTagFilters(new Set())}
-              hasUntagged={hasUntaggedSkill}
+              hasUntagged={skills.some((s) => s.tags.length === 0)}
               onTagContextMenu={(tag, event) =>
                 setTagMenu({
                   tag,
@@ -1263,7 +1260,6 @@ export function MySkills() {
                   y: Math.min(event.clientY, window.innerHeight - 90),
                 })
               }
-              className="gap-1"
             />
           </>
         )}
@@ -1292,8 +1288,6 @@ export function MySkills() {
               icon: <Tag className="h-3.5 w-3.5" />,
               onSelect: () => setBatchTagDialogOpen(true),
             },
-          ]}
-          overflowActions={[
             ...(anyRefreshableSelected
               ? [{
                   key: "update",
@@ -1303,6 +1297,8 @@ export function MySkills() {
                   onSelect: handleBatchRefresh,
                 }]
               : []),
+          ]}
+          overflowActions={[
             {
               key: "delete",
               tone: "danger" as const,
@@ -1352,7 +1348,7 @@ export function MySkills() {
               const label =
                 row.group.kind === "tag"
                   ? (row.group.label ?? t("mySkills.tags.untagged"))
-                  : (row.group.label || t("mySkills.sourcePicker.unknownSource"));
+                  : (row.group.label || t("mySkills.filterMenu.unknownSource"));
               const refreshableInGroup = row.group.skills.filter(canRefresh);
 
               return (
@@ -1476,7 +1472,7 @@ export function MySkills() {
                   </div>
 
                   <div className="px-3.5 pb-3">
-                    <p className="text-[13px] leading-[18px] text-muted truncate">
+                    <p className="line-clamp-2 text-[13px] leading-[18px] text-muted">
                       {skill.description || "—"}
                     </p>
                     {(skill.note || noteEditSkillId === skill.id) && noteEditor(skill)}
@@ -1835,6 +1831,19 @@ export function MySkills() {
         confirmLabel={t("mySkills.updateActions.removalConfirm")}
         onClose={() => setPendingRemoval(null)}
         onConfirm={confirmPendingRemoval}
+      />
+      <HeldBackDialog
+        skills={heldBackIds
+          .map((id) => skills.find((s) => s.id === id))
+          .filter((s): s is ManagedSkill => Boolean(s))
+          .map((s) => ({ id: s.id, name: skillDisplayNames.get(s.id) || s.name }))}
+        updatingId={updatingSkillId}
+        covered={pendingRemoval !== null || customizedUpdateConfirm !== null}
+        onUpdate={(skillId) => {
+          const target = skills.find((s) => s.id === skillId);
+          if (target) void handleRefreshSkill(target);
+        }}
+        onClose={() => setHeldBackIds([])}
       />
       <ConfirmDialog
         open={batchDeleteConfirm}

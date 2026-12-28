@@ -438,10 +438,19 @@
       "savedAsPreset": "Created Preset \"{{name}}\" with {{count}} skill(s)",
       "updateGroup": "Update group ({{count}})"
     },
-    "sourcePicker": {
-      "label": "Source",
-      "clear": "Clear source filter",
+    "filterMenu": {
+      "label": "Filter",
+      "clear": "Clear filters",
+      "channel": "Channel",
+      "source": "Source",
       "unknownSource": "Unclassified"
+    },
+    "updatesOnly": "Updates ({{count}})",
+    "heldBack": {
+      "title": "{{count}} skill(s) need confirmation",
+      "description": "Updating these would remove or overwrite files, so the batch update left them alone. Update each one to review.",
+      "update": "Update…",
+      "view": "Review"
     },
     "notePlaceholder": "Add a note…",
     "editNote": "Edit note…",
@@ -457,9 +466,9 @@
       "renameTag": "Rename tag",
       "deleteTag": "Delete tag",
       "tagName": "Tag name",
-      "showAll": "Show all {{count}}",
+      "more": "+{{count}} more",
+      "moreSelected": "{{count}} selected",
       "showFewer": "Show fewer",
-      "foldedSelected": "({{count}} selected)",
       "manageHint": "Right-click to rename or delete",
       "tagRenamed": "Tag renamed",
       "tagDeleted": "Tag deleted",
@@ -506,7 +515,6 @@
       "clickToRemove": "Click to mark for removal",
       "undoRemove": "Click to keep this tag"
     },
-    "batchHeldBack": "{{count}} skill(s) were left alone — updating them would remove files ({{names}}). Update them one at a time to see what.",
     "batchSkippedCustomized": "Skipped {{count}} customized skill(s) ({{names}}) to protect local edits.",
     "customizedBadge": "Customized",
     "batchManagePresets": "Presets ({{count}})",

@@ -601,8 +601,8 @@ export interface BatchUpdateSkillsResult {
   source_gone: string[];
   refreshed: number;
   unchanged: number;
-  /** Skills left alone because updating would have removed files. */
-  held_back: string[];
+  /** Ids of skills left alone because updating would have removed or overwritten files. */
+  held_back_ids: string[];
   /** Skills skipped because they have local customizations against their baseline. */
   skipped_customized?: string[];
   failed: string[];

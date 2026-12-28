@@ -5,6 +5,7 @@ import type { AppUpdateInfo, ManagedSkill, Project, Preset, ToolInfo } from "../
 import * as api from "../lib/tauri";
 import i18n from "../i18n";
 import { applyTextSize } from "../lib/textScale";
+import { forgetSessionState, LIBRARY_FILTERS } from "../hooks/useSessionState";
 import { toast } from "sonner";
 
 interface AppState {
@@ -19,6 +20,8 @@ interface AppState {
   detailSkillId: string | null;
   /** Skill ids waiting to be deployed via `DeployInstalledDialog`, or null when closed. */
   skillsToDeploy: string[] | null;
+  /** Skills a batch update left alone, listed by `HeldBackDialog`. */
+  heldBackIds: string[];
   /** Result of the last app-version check. Notification only: installing an
    *  update is always started by the user from Settings. */
   appUpdate: AppUpdateInfo | null;
@@ -36,6 +39,9 @@ interface AppState {
   openSkillDetailById: (skillId: string) => void;
   closeSkillDetail: () => void;
   setSkillsToDeploy: (skillIds: string[] | null) => void;
+  setHeldBackIds: (skillIds: string[]) => void;
+  /** Navigate to the library with session filters cleared so target skills are visible. */
+  openLibrary: () => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -57,6 +63,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailSkillId, setDetailSkillId] = useState<string | null>(null);
   const [skillsToDeploy, setSkillsToDeploy] = useState<string[] | null>(null);
+  const [heldBackIds, setHeldBackIds] = useState<string[]>([]);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const skillUpdateCheckedRef = useRef(false);
   const appUpdateCheckedRef = useRef(false);
@@ -185,13 +192,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     init();
   }, [refreshAppData]);
 
+  const openLibrary = useCallback(() => {
+    forgetSessionState(LIBRARY_FILTERS);
+    setDetailSkillId(null);
+    if (!window.location.pathname.endsWith("/my-skills")) {
+      window.history.pushState(null, "", "/my-skills");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+  }, []);
+
   useEffect(() => {
     const unlistenPromise = listen("tray-open-updates", () => {
-      setDetailSkillId(null);
-      if (!window.location.pathname.endsWith("/my-skills")) {
-        window.history.pushState(null, "", "/my-skills");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      }
+      openLibrary();
     });
 
     return () => {
@@ -201,7 +213,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           console.error("Failed to unlisten tray-open-updates:", error);
         });
     };
-  }, []);
+  }, [openLibrary]);
 
   useEffect(() => {
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -366,13 +378,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
               }
               // Held back rather than applied: updating would have removed
               // files the new version does not have, and nobody was here to ask.
-              if (result.held_back.length > 0) {
+              if (result.held_back_ids.length > 0) {
+                const idsToReview = result.held_back_ids;
                 toast.warning(
-                  i18n.t("mySkills.batchHeldBack", {
-                    count: result.held_back.length,
-                    names: result.held_back.slice(0, 3).join("、"),
-                  }),
-                  { id: AUTO_UPDATE_HELD_BACK_TOAST_ID }
+                  i18n.t("mySkills.heldBack.title", { count: idsToReview.length }),
+                  {
+                    id: AUTO_UPDATE_HELD_BACK_TOAST_ID,
+                    action: {
+                      label: i18n.t("mySkills.heldBack.view"),
+                      onClick: () => {
+                        setHeldBackIds(idsToReview);
+                        openLibrary();
+                      },
+                    },
+                  }
                 );
               }
               if (result.skipped_customized && result.skipped_customized.length > 0) {
@@ -445,6 +464,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         helpOpen,
         detailSkillId,
         skillsToDeploy,
+        heldBackIds,
         appUpdate,
         refreshAppUpdate,
         refreshAppData,
@@ -460,6 +480,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         openSkillDetailById: (skillId: string) => setDetailSkillId(skillId),
         closeSkillDetail: () => setDetailSkillId(null),
         setSkillsToDeploy,
+        setHeldBackIds,
+        openLibrary,
       }}
     >
       {children}

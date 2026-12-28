@@ -438,10 +438,19 @@
       "savedAsPreset": "已创建 Preset「{{name}}」并加入 {{count}} 个技能",
       "updateGroup": "批量更新该组 ({{count}})"
     },
-    "sourcePicker": {
-      "label": "来源",
-      "clear": "清除来源筛选",
+    "filterMenu": {
+      "label": "筛选",
+      "clear": "清除筛选",
+      "channel": "渠道",
+      "source": "来源",
       "unknownSource": "未分类"
+    },
+    "updatesOnly": "有更新 ({{count}})",
+    "heldBack": {
+      "title": "{{count}} 个技能需要确认",
+      "description": "这些技能更新时会删除或覆盖文件，因此批量更新已跳过。逐个更新以确认具体变动。",
+      "update": "更新…",
+      "view": "查看"
     },
     "notePlaceholder": "添加备注…",
     "editNote": "编辑备注…",
@@ -457,9 +466,9 @@
       "renameTag": "重命名标签",
       "deleteTag": "删除标签",
       "tagName": "标签名称",
-      "showAll": "展开全部 {{count}} 个",
+      "more": "+{{count}} 个",
+      "moreSelected": "{{count}} 个已选",
       "showFewer": "收起",
-      "foldedSelected": "（其中 {{count}} 个已选）",
       "manageHint": "右键重命名或删除",
       "tagRenamed": "标签已重命名",
       "tagDeleted": "标签已删除",
@@ -506,7 +515,6 @@
       "clickToRemove": "点击标记为移除",
       "undoRemove": "点击保留此标签"
     },
-    "batchHeldBack": "有 {{count}} 个 skill 未更新——更新会删除文件（{{names}}）。逐个更新可以看到具体是哪些。",
     "batchSkippedCustomized": "已跳过 {{count}} 个已微调技能（{{names}}）以保护本地改动。",
     "customizedBadge": "已微调",
     "batchManagePresets": "Preset ({{count}})",
