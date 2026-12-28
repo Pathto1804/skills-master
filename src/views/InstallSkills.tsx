@@ -40,7 +40,7 @@ import { BatchImportDialog } from "../components/BatchImportDialog";
 import { suggestSourceLabelAndTags } from "../lib/batchImport";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { listen } from "@tauri-apps/api/event";
 import { StatusBanner } from "../components/StatusBanner";
 import { getErrorMessage, getErrorKind } from "../lib/error";
@@ -84,6 +84,7 @@ export function InstallSkills() {
   const [gitCancelKey, setGitCancelKey] = useState<string | null>(null);
   const [gitPreview, setGitPreview] = useState<GitPreviewResult | null>(null);
   const [gitPreviewRepoUrl, setGitPreviewRepoUrl] = useState<string | null>(null);
+  const [gitPreviewInitialPaths, setGitPreviewInitialPaths] = useState<string[] | undefined>(undefined);
   const [localBatchPreview, setLocalBatchPreview] = useState<LocalBatchPreviewResult | null>(null);
   const [batchConfirmLoading, setBatchConfirmLoading] = useState(false);
   const [allTags, setAllTags] = useState<string[]>([]);
@@ -450,10 +451,16 @@ export function InstallSkills() {
     });
   };
 
-  const handleGitPreview = async () => {
-    if (!gitUrl.trim()) return;
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => { leftRef.current = true; };
+  }, []);
+
+  /** `only`: tick just these directories (see `BatchImportDialog.initialSelectedPaths`). */
+  const previewRepo = async (url: string, only?: string[]) => {
+    if (!url) return;
     setGitLoading(true);
-    const url = gitUrl.trim();
     setGitCancelKey(url);
 
     const toastId = toast.loading(t("install.toast.cloning"));
@@ -475,8 +482,13 @@ export function InstallSkills() {
       );
       const preview = await api.previewGitInstall(url);
       toast.dismiss(toastId);
+      if (leftRef.current) {
+        api.cancelGitPreview(preview.temp_dir).catch(() => {});
+        return;
+      }
       setGitPreview(preview);
       setGitPreviewRepoUrl(url);
+      setGitPreviewInitialPaths(only);
     } catch (error: unknown) {
       if (getErrorKind(error) === "cancelled") {
         toast.info(t("install.toast.cancelled"), { id: toastId });
@@ -490,6 +502,22 @@ export function InstallSkills() {
     }
   };
 
+  const handleGitPreview = () => previewRepo(gitUrl.trim());
+
+  // Opened from the library's notice about a repository's new skills.
+  const location = useLocation();
+  const previewedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const request = (location.state as { gitPreview?: api.NewRepoSkills } | null)?.gitPreview;
+    if (!request || previewedForRef.current === location.key) return;
+    previewedForRef.current = location.key;
+    navigate("/install?tab=git", { replace: true });
+    setActiveTab("git");
+    setGitUrl(request.url);
+    void previewRepo(request.url, request.paths);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location]);
+
   const handleBatchPreviewClose = () => {
     if (batchConfirmLoading) return;
     if (gitPreview) {
@@ -497,6 +525,7 @@ export function InstallSkills() {
     }
     setGitPreview(null);
     setGitPreviewRepoUrl(null);
+    setGitPreviewInitialPaths(undefined);
     setLocalBatchPreview(null);
   };
 
@@ -555,6 +584,7 @@ export function InstallSkills() {
         setGitUrl("");
         setGitPreview(null);
         setGitPreviewRepoUrl(null);
+        setGitPreviewInitialPaths(undefined);
       } else if (localBatchPreview) {
         const summary = await api.confirmLocalBatchImport(
           localBatchPreview.folder_path,
@@ -1556,6 +1586,7 @@ export function InstallSkills() {
             suggestedName={suggestion.suggestedName}
             suggestedTags={suggestion.suggestedTags}
             previewSkills={gitPreview?.skills ?? localBatchPreview?.skills ?? []}
+            initialSelectedPaths={gitPreview ? gitPreviewInitialPaths : undefined}
             presets={presets}
             allTags={allTags}
             tools={tools}

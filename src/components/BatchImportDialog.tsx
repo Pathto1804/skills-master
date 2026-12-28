@@ -45,6 +45,8 @@ interface Props {
   suggestedName: string;
   suggestedTags?: string[];
   previewSkills: GitSkillPreview[];
+  /** When provided, check only matching paths (relative to repo root, leading `skills/`/`skill/` ignored) and sort them first. */
+  initialSelectedPaths?: string[];
   presets: Preset[];
   allTags: string[];
   tools: ToolInfo[];
@@ -59,7 +61,7 @@ const FILTER_THRESHOLD = 6;
 
 export function BatchImportDialog(props: Props) {
   if (!props.open) return null;
-  const resetKey = `${props.mode}:${props.sourceLabel}:${props.previewSkills.map((s) => s.rel_path).join("|")}`;
+  const resetKey = `${props.mode}:${props.sourceLabel}:${props.previewSkills.map((s) => s.rel_path).join("|")}:${(props.initialSelectedPaths ?? []).join("|")}`;
   return <BatchImportDialogBody key={resetKey} {...props} />;
 }
 
@@ -69,6 +71,7 @@ function BatchImportDialogBody({
   suggestedName,
   suggestedTags = [],
   previewSkills,
+  initialSelectedPaths,
   presets,
   allTags,
   tools,
@@ -78,6 +81,19 @@ function BatchImportDialogBody({
 }: Props) {
   const { t } = useTranslation();
   const [selections, setSelections] = useState<SelectionItem[]>(() => {
+    if (initialSelectedPaths) {
+      const stripSkillsPrefix = (path: string) => path.replace(/^skills?\//, "");
+      const wanted = new Set(initialSelectedPaths.map(stripSkillsPrefix));
+      return previewSkills
+        .map((skill) => ({
+          rel_path: skill.rel_path,
+          name: skill.name,
+          description: skill.description,
+          already_installed: skill.already_installed,
+          selected: wanted.has(stripSkillsPrefix(skill.rel_path)),
+        }))
+        .sort((a, b) => Number(b.selected) - Number(a.selected));
+    }
     const allExisting =
       previewSkills.length > 0 && previewSkills.every((skill) => skill.already_installed);
     return previewSkills.map((skill) => ({

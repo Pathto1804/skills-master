@@ -57,6 +57,7 @@
 - **文件监听静音窗口（`file_watcher.rs`）**：应用自身执行同步/写操作时会激活 `SELF_WRITE_MUTE`（1200ms）并记录写入根路径，过滤自身回声事件；若窗口期内命中其他路径改动则延迟至窗口结束后触发 `app-files-changed`。
 - **自动备份（`auto_backup.rs`）**：中央仓库非 `.git` 变更触发 120s 防抖，失败采用指数退避（最大 `2^5 * 2min`）；退出应用时调用 `commit_on_exit` 做快速本地提交。
 - **对象级三方合并（`core/merge/`）**：默认启用（`merge_engine != "system"`），按 Skill 对象而非文本行做三方合并；遇到真正冲突时保留本地版本并记录到待处理冲突，等待用户在 Backup 页面选择处理策略。
+- **仓库新增技能发现与只读提示（`git_fetcher::compare_subtrees` / `commands/new_repo_skills.rs`）**：更新检查（以及未先检查的 `update_git_skill_internal`）在 `RepoLock` 外通过 `compare_subtrees`（沿用 `ProxyConfig` 三态代理与 `skills-master-subtree-` 临时裸库前缀）比较头提交与已安装修订的技能目录集合；按目录 basename 去重以忽略移动目录，写入 `settings["new_repo_skills"]`（含 dismissed 状态，写盘及 `dismiss` 均持有 `RepoLock`）。仅当用户点击通知条「选择安装」跳转到 `/install?tab=git` 并传入 `gitPreview` 后，在保留右侧 Preset/Tag/Deploy 策展栏的 `BatchImportDialog` 中预勾并置顶新增项；CLI `skills check` 在 `new_in_repo` 中回报。
 
 ## 5. 更新保护（`held_back_removals`）
 

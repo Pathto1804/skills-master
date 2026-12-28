@@ -7,6 +7,7 @@ use std::time::Instant;
 use tauri::State;
 use walkdir::WalkDir;
 
+use super::new_repo_skills;
 use crate::core::{
     audit_log::AuditDraft,
     central_repo,
@@ -2301,8 +2302,9 @@ pub struct PrefetchedRemote {
     key: RemoteKey,
     result: Result<String, String>,
     /// The `(source_revision, subpath)` pairs whose directory is the same tree
-    /// at the resolved revision — see [`git_fetcher::unchanged_subtrees`].
-    unchanged: HashSet<(String, String)>,
+    /// at the resolved revision, and which skills the repository gained since
+    /// — see [`git_fetcher::compare_subtrees`].
+    comparison: git_fetcher::SubtreeComparison,
     /// Why those directories could not be compared. A resolved head alone
     /// does not establish whether an installed subtree changed.
     comparison_error: Option<String>,
@@ -2327,19 +2329,19 @@ fn resolve_remote(
             .map_err(|err| err.to_string())
     };
     let result = resolve();
-    let (unchanged, comparison_error) = match &result {
+    let (comparison, comparison_error) = match &result {
         Ok(head) => {
-            match git_fetcher::unchanged_subtrees(&key.clone_url, head, installed, proxy_config) {
-                Ok(unchanged) => (unchanged, None),
-                Err(err) => (HashSet::new(), Some(err.to_string())),
+            match git_fetcher::compare_subtrees(&key.clone_url, head, installed, proxy_config) {
+                Ok(comparison) => (comparison, None),
+                Err(err) => (git_fetcher::SubtreeComparison::default(), Some(err.to_string())),
             }
         }
-        Err(_) => (HashSet::new(), None),
+        Err(_) => (git_fetcher::SubtreeComparison::default(), None),
     };
     PrefetchedRemote {
         key,
         result,
-        unchanged,
+        comparison,
         comparison_error,
     }
 }
@@ -2859,6 +2861,11 @@ pub fn update_git_skill_internal(
         AppError::git(message)
     })?;
 
+    if let Err(err) = note_before_update(store, &skill, &git_source, &remote_revision, proxy_config)
+    {
+        log::warn!("Cannot note new skills of {}: {err}", git_source.clone_url);
+    }
+
     store
         .update_skill_update_status(skill_id, "updating")
         .map_err(AppError::db)?;
@@ -2882,6 +2889,35 @@ pub fn update_git_skill_internal(
     );
     git_fetcher::cleanup_temp(&temp_dir);
     result
+}
+
+/// An update that no check came before still notes what the repository gained
+/// first, unless a skill of this repository already knows that head: one more
+/// fetch per head, not per skill, when all of them are updated in a row.
+/// Network work runs off `RepoLock`; only the settings write takes the lock.
+fn note_before_update(
+    store: &SkillStore,
+    skill: &SkillRecord,
+    source: &GitSkillSource,
+    head: &str,
+    proxy_config: &ProxyConfig,
+) -> Result<(), AppError> {
+    let key = RemoteKey::from(source.clone());
+    let head_known = store
+        .get_all_skills()
+        .map_err(AppError::db)?
+        .iter()
+        .filter(|other| other.remote_revision.as_deref() == Some(head))
+        .any(|other| git_source_from_skill(other).is_ok_and(|source| key.matches(&source)));
+    if head_known {
+        return Ok(());
+    }
+    let installed = installed_subtree(skill, source).into_iter().collect();
+    let comparison =
+        git_fetcher::compare_subtrees(&source.clone_url, head, &installed, proxy_config)
+            .map_err(AppError::git)?;
+    let _lock = RepoLock::acquire_foreground("note new skills").map_err(AppError::db)?;
+    new_repo_skills::note(store, source, &comparison)
 }
 
 /// Only a completed lookup in a readable checkout proves removal. In
@@ -3957,7 +3993,7 @@ pub fn check_skill_update_internal_with_remote(
             // The next round picks the skill up.
             let Some(PrefetchedRemote {
                 result: remote_result,
-                unchanged,
+                comparison,
                 comparison_error,
                 ..
             }) = prefetched.filter(|prefetched| prefetched.key.matches(&git_source))
@@ -3989,6 +4025,9 @@ pub fn check_skill_update_internal_with_remote(
                             .map_err(AppError::db)?;
                         return Err(AppError::git(message));
                     }
+                    if let Err(err) = new_repo_skills::note(store, &git_source, &comparison) {
+                        log::warn!("Cannot note new skills of {}: {err}", git_source.clone_url);
+                    }
                     let update_status = match skill.source_revision.as_deref() {
                         Some(current) if current == remote_revision => "up_to_date",
                         // The repo moved but this skill's directory did not
@@ -3997,7 +4036,7 @@ pub fn check_skill_update_internal_with_remote(
                         // check compares from there without fetching again.
                         Some(_)
                             if installed_subtree(&skill, &git_source)
-                                .is_some_and(|installed| unchanged.contains(&installed)) =>
+                                .is_some_and(|installed| comparison.unchanged.contains(&installed)) =>
                         {
                             store
                                 .update_skill_source_revision(&skill.id, &remote_revision)
@@ -5678,7 +5717,7 @@ mod tests {
         Some(PrefetchedRemote {
             key: remote(url, None),
             result: Ok(revision.to_string()),
-            unchanged: HashSet::new(),
+            comparison: git_fetcher::SubtreeComparison::default(),
             comparison_error: None,
         })
     }
@@ -5843,7 +5882,7 @@ mod tests {
             Some(PrefetchedRemote {
                 key: remote("https://example.test/a.git", None),
                 result: Err("could not read from remote".to_string()),
-                unchanged: HashSet::new(),
+                comparison: git_fetcher::SubtreeComparison::default(),
                 comparison_error: None,
             }),
         )
@@ -6224,9 +6263,100 @@ mod tests {
         );
 
         assert_eq!(
-            out[&key].unchanged,
+            out[&key].comparison.unchanged,
             HashSet::from([(second, "skills/b".to_string())])
         );
+    }
+
+    #[test]
+    fn a_skill_added_to_a_repository_is_named_until_it_is_dealt_with() {
+        let repo = test_repo();
+        let store = &repo.store;
+        let (dir, url, _) = monorepo(&repo);
+        let commit = |rel: &str, body: &str| {
+            fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+            commit_file(&dir, rel, body)
+        };
+        let skill = |name: &str| format!("---\nname: {name}\n---\n");
+        // A repository of skills, not one that is a skill itself.
+        git_in(&dir, &["rm", "-q", "SKILL.md"]);
+        let first = commit("docs/readme.md", "x");
+        insert_monorepo_skill(store, "a", &url, Some("skills/a"), &first);
+        insert_monorepo_skill(store, "b", &url, Some("skills/b"), &first);
+        let check = |id: &str| {
+            check_skill_update_internal(store, id, true, &ProxyConfig::direct()).unwrap()
+        };
+        let named = || {
+            let mut repos = new_repo_skills::new_repo_skills(store).unwrap();
+            assert!(repos.len() <= 1);
+            repos.pop().map_or(Vec::new(), |found| {
+                assert_eq!(found.url, url);
+                found.paths
+            })
+        };
+
+        // `skills/a` changes, so its installed revision stays behind below.
+        commit("skills/a/SKILL.md", &skill("a changed"));
+        check("a");
+        assert!(named().is_empty(), "nothing was added yet");
+
+        // `b` moves, `c` is there twice, and the preview does not look outside
+        // `skills/` when there is one.
+        commit("skills/more/b/SKILL.md", &skill("b"));
+        commit("skills/more/c/SKILL.md", &skill("c"));
+        commit("skills/c/SKILL.md", &skill("c"));
+        commit("examples/e/SKILL.md", &skill("e"));
+        check("b");
+        assert_eq!(named(), ["skills/c"]);
+        // `b` is at the head now: nothing left to compare, nothing forgotten.
+        check("b");
+        assert_eq!(named(), ["skills/c"]);
+        let a = store.get_skill_by_id("a").unwrap().unwrap();
+        let all = new_repo_skills::new_repo_skills(store).unwrap();
+        assert_eq!(new_repo_skills::for_skill(&all, &a), ["skills/c"]);
+
+        insert_monorepo_skill(store, "c", &url, Some("skills/c"), &first);
+        assert!(named().is_empty(), "installed");
+        store.delete_skill("c").unwrap();
+        assert_eq!(named(), ["skills/c"]);
+
+        // Dismissed for good, though `a` still sees it as added since. What the
+        // user was not shown is not dismissed with it.
+        new_repo_skills::dismiss(store, &url, &["skills/other".to_string()]).unwrap();
+        assert_eq!(named(), ["skills/c"]);
+        new_repo_skills::dismiss(store, &url, &["skills/c".to_string()]).unwrap();
+        check("a");
+        assert!(named().is_empty(), "dismissed");
+        commit("skills/d/SKILL.md", &skill("d"));
+        check("a");
+        assert_eq!(named(), ["skills/d"]);
+
+        git_in(&dir, &["rm", "-rq", "skills/d"]);
+        commit("docs/readme.md", "y");
+        check("a");
+        assert!(named().is_empty(), "gone from the repository");
+
+        // An update without a check before it finds them as well.
+        let before_update = |head: &str| {
+            let a = store.get_skill_by_id("a").unwrap().unwrap();
+            let source = git_source_from_skill(&a).unwrap();
+            note_before_update(store, &a, &source, head, &ProxyConfig::direct()).unwrap();
+        };
+        before_update(&commit("skills/f/SKILL.md", &skill("f")));
+        assert_eq!(named(), ["skills/f"]);
+        // `b` was installed or checked at this head already.
+        let head = commit("skills/h/SKILL.md", &skill("h"));
+        store
+            .update_skill_check_state("b", Some(&head), "up_to_date", None)
+            .unwrap();
+        before_update(&head);
+        assert_eq!(named(), ["skills/f"]);
+
+        // The preview offers a repository that is a skill as that one skill.
+        commit("SKILL.md", &skill("root"));
+        commit("skills/g/SKILL.md", &skill("g"));
+        check("a");
+        assert!(named().is_empty(), "the repository is a skill itself");
     }
 
     fn write_skill(dir: &Path, name: &str) {

@@ -34,6 +34,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { TagRenameDialog } from "../components/TagRenameDialog";
 import { SkillDetailPanel } from "../components/SkillDetailPanel";
 import { LegacyMigrationBanner } from "../components/LegacyMigrationBanner";
+import { NewRepoSkillsNotice } from "../components/NewRepoSkillsNotice";
 import { MultiSelectToolbar } from "../components/MultiSelectToolbar";
 import { BatchTagDialog } from "../components/BatchTagDialog";
 import { BatchPresetDialog } from "../components/BatchPresetDialog";
@@ -1064,6 +1065,8 @@ export function MySkills() {
       </div>
 
       <LegacyMigrationBanner />
+
+      <NewRepoSkillsNotice library={skills} />
 
       <div className="app-toolbar">
         <div className="flex flex-1 items-center gap-3">

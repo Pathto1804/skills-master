@@ -405,3 +405,23 @@
      - 前端新增 `SkillNoteEditor`（支持 Enter/blur 提交、Escape 取消、IME 组合键保护）与 `useSkillDetailActions.handleSaveNote`，使 `MySkills`、`PresetDetail`、`WorkspaceView` 的 `SkillDetailPanel` 统一支持备注编辑（保留 Fork 的 `customizedBadge` 与 CM6 工作台，并展示 `mySkills.noteLocalOnly` 提示）。
      - `MySkills.tsx` 仅吸收 `#782`/`#813` 的备注交互精选：搜索匹配 `skill.note`、列表视图优先展示备注并悬停显示原描述、网格/列表 `CardActionMenu` 增加「编辑备注…」入口、网格仅在存在备注或正在编辑时渲染 `SkillNoteEditor` 避免悬停跳动、列表编辑时行内替换描述区域。**未引入** `#782` 的 `heldOrder` 预设拖拽锁定与 `#813` 的 `FilterMenu` / `useSessionState` / 移除 `ChannelPills` & `SourcePicker`。
 - **影响文件**：`src-tauri/src/core/{scanner,skill_store,sync_metadata}.rs`、`src-tauri/src/commands/skills.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/tauri.ts`、`src/hooks/useSkillDetailActions.tsx`、`src/components/{SkillNoteEditor,SkillDetailPanel}.tsx`、`src/components/SkillNoteEditor.test.tsx`、`src/views/{MySkills,PresetDetail,WorkspaceView}.tsx`、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、相关 `ManagedSkill` 测试夹具与 `codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。
+
+---
+
+## [Fork-027] 2026-12-28 — 跟进上游 P1：共享目录只读展示、`new_in_repo` 与启动更新去重
+
+- **状态**：`accepted`（`feat/upstream-followup-1.51` 分支，分批原子提交落地）
+- **背景**：继续吸收上游 `v1.46.0–v1.51.0` 中与 Fork 架构正交的高价值修复与只读提示能力，同时严格保留 Fork 的 `ProxyConfig` 三态代理、`BatchImportDialog` 策展侧栏及 `AppContext.agentDiskCounts` 共享计数设计。
+- **决策**：
+  1. **Batch 3 — 共享目录只读展示 + 轻量 `compute_read_by` + OpenCode 扫描（上游 `dfe7c7f` `#785` + `e846f3d` `#698`）**：
+     - `opencode.additional_scan_dirs` 新增 `".agents/skills"`；`ToolAdapter::also_reads()` 通过 `dunce::canonicalize` 排除自身 `skills_dir` 并去重。
+     - `ToolInfo` / `ToolInfoDto` 新增 `also_reads` 与轻量只读 `compute_read_by`（仅在 `Settings` 卡片与 CLI `agents list` 展示；**暂缓**上游 `#772` 的卸载拒绝与 `--shared` 参数）。
+     - `ProjectSkillInfo.shared_from` 标记来自其他可读目录的技能；`get_global_local_skills` 新增 `own_only: Option<bool>`，`AppContext.refreshAgentDiskCounts` 固定传 `ownOnly = true` 以避免总览/侧栏重复扫描并排除共享目录计数。
+     - `WorkspaceView` 拆分 `localSkills` 与 `sharedSkills`：头部展示 `also_reads` 目录胶囊并支持来源筛选（联动 `useMultiSelect` `filterSignal`），外部技能渲染为虚线只读卡片且不进入统计/多选/批量操作，点击跳转所属 Agent。
+  2. **Batch 4 — 仓库新增 `new_in_repo`（上游 `d8357ea` `#771`）+ 启动更新去重（上游 `c907d45`）**：
+     - 跳过 `#655`（`source_gone` 已存在于 Fork）。
+     - `skill_metadata::SKILL_DIR_MARKERS` 改为 `pub(crate) const`；`git_fetcher::unchanged_subtrees` 升级为 `compare_subtrees` 并**保留 `proxy: &ProxyConfig` 与 `skills-master-subtree-` 临时目录前缀**；`note_before_update` 在 `RepoLock` 外执行网络比对，仅在写入 `new_repo_skills` 设置时加锁。
+     - 新增 `commands/new_repo_skills.rs`（`get_new_repo_skills`、`dismiss_new_repo_skills`）并接入 `check_skill_update_internal_with_remote`、`update_git_skill_internal` 与 CLI `skills check`（`new_in_repo`）。
+     - 前端新增 `NewRepoSkillsNotice`、`gitPreview.ts` 与 `gitRepoLabel`；`InstallSkills` 接收 `location.state.gitPreview` 并在保留右侧策展栏的 `BatchImportDialog` 中通过 `initialSelectedPaths` 预勾并置顶新增项。
+     - `AppContext.tsx` 应用 `c907d45`：将启动技能更新轮次的 `autoCheckInFlightRef` 替换为单次闩锁 `skillUpdateCheckedRef`，并为自动更新 Toast（含 Fork 的 `skipped_customized`）绑定固定 ID 防止重复堆叠。
+- **影响文件**：`src-tauri/src/core/{tool_adapters,tool_service,project_scanner,skill_metadata,git_fetcher}.rs`、`src-tauri/src/commands/{mod,tools,agent_workspace,projects,new_repo_skills,skills}.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/bin/skills-master-cli.rs`、`src/lib/{tauri,sharedFolders,gitPreview,skillSource}.ts`、`src/lib/gitPreview.test.ts`、`src/utils.ts`、`src/context/AppContext.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.tsx`、`src/components/{NewRepoSkillsNotice,BatchImportDialog}.test.tsx`、`src/views/{Settings,WorkspaceView,MySkills,InstallSkills}.tsx`、`src/views/MySkills.sourceGone.test.tsx`、相关 `ToolInfo` 测试夹具、`src/i18n/{en,zh}.json`、`skills/manage-skills/SKILL.md`、`codewiki/{modules,data-and-sync-flows,fork-decisions}.md`。

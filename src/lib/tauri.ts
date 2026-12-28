@@ -353,6 +353,17 @@ export const removeCustomTool = (key: string) =>
 
 // ── Skills ──
 
+export interface NewRepoSkills {
+  url: string;
+  paths: string[];
+}
+
+export const getNewRepoSkills = () =>
+  invoke<NewRepoSkills[]>("get_new_repo_skills");
+
+export const dismissNewRepoSkills = (repo: NewRepoSkills) =>
+  invoke<void>("dismiss_new_repo_skills", repo as unknown as Record<string, unknown>);
+
 export const getManagedSkills = () =>
   invoke<ManagedSkill[]>("get_managed_skills");
 

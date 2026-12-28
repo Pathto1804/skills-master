@@ -259,6 +259,31 @@ describe("BatchImportDialog", () => {
     );
   });
 
+  it("checks only matching initialSelectedPaths (ignoring leading skills/ prefix) and sorts them first", () => {
+    const node = mount(
+      <BatchImportDialog
+        open={true}
+        mode="git"
+        sourceLabel="https://github.com/acme/skills"
+        suggestedName="skills"
+        previewSkills={[preview("alpha", false), preview("more/gamma", false), preview("beta", false)]}
+        initialSelectedPaths={["skills/more/gamma"]}
+        presets={presets}
+        allTags={[]}
+        tools={tools}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn(async () => {})}
+      />
+    );
+
+    const rows = Array.from(node.querySelectorAll('button[aria-label*="rename"]')).map((el) =>
+      el.getAttribute("aria-label")
+    );
+    expect(rows[0]).toContain("gamma");
+    expect(node.textContent).toContain('footerImportCount:{"count":1}');
+  });
+
   it("renders clean rows by default and supports inline rename with Enter, blur fallback, and Escape", async () => {
     const onClose = vi.fn();
     const onConfirm = vi.fn(async () => {});
