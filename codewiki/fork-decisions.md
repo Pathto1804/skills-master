@@ -477,3 +477,14 @@
      - `PresetBar.tsx` 改为点击胶囊打开 `usePopover` 菜单（显示逻辑计数状态 + 显式「添加 / 添加剩余 / 移除」菜单项），消除误触即卸载。
      - 新增轻量 `src/components/PresetMenu.tsx` 用于 `WorkspaceView`「所有 Agent」总览页标题右侧；单 Agent 页与项目页保留升级后的 `PresetBar`。
 - **影响文件**：`src-tauri/src/commands/skills.rs`、`src/lib/{tauri,platform,agentDots,skillChannels,skillChannels.test,presetStatus}.ts`、`src/utils.ts`、`src/hooks/{usePopover,useSessionState,useRowOverflow,usePresetMembership}.ts`、`src/context/AppContext.tsx`、`src/components/{CommandPalette,CommandPalette.test,Layout,Sidebar,Sidebar.test,AgentDots,AgentDots.test,AgentToggleSection,FilterMenu,FilterMenu.test,HeldBackDialog,HeldBackDialog.test,AddSkillsSheet,TagFilterPills,TagFilterPills.test,PresetBar,PresetBar.test,PresetMenu}.tsx`（删除 `SyncDots`、`ProjectAgentDots`、`ChannelPills`、`SourcePicker` 及其测试）、`src/views/{WorkspaceView,WorkspaceView.test,MySkills,MySkills.test,PresetDetail,ProjectDetail}.tsx`、`scripts/check-ui-spec.mjs`、`src/i18n/{en,zh,es,ko,zh-TW}.json`、`codewiki/{modules,fork-decisions}.md`。
+
+---
+
+## [Fork-030] 2026-12-29 — 文档体系收口、轻量发版与预发布规范（SSOT）及上游残留清理
+
+- **背景**：发版与版本规则此前分散在 `AGENTS.md`、`README.md`、`REVIEW.md` 与 `codewiki/fork-decisions.md` 多处导致基线描述漂移（仍停留在 `v1.45.0`），缺少面向个人项目的预览版（Beta/RC）/热修/失败止损闭环；同时仓库残留上游 `.github/FUNDING.yml` 与 `.github/workflows/claude.yml`，且 `codewiki/specs/` 中 10 份已落地设计稿未标注归档状态。
+- **决策**：
+  1. **建立发版规范 SSOT（`codewiki/releasing.md`）**：统一收口版本边界、单更新通道下的三级发布模型（L1 Dry-run 构建验证 / L2 按需 GitHub Pre-release 预览版及启用前置清单 / L3 Stable 正式版）、正式发版 Checklist、Hotfix 与 Draft/Published 失败止损规则；`AGENTS.md`、`README.md`、`REVIEW.md` 精简为摘要并链接指向 `codewiki/releasing.md`。
+  2. **同步上游基线与升级 `README.md`**：明确区分原始分叉基线 `v1.45.0` 与最近选择性同步基线 `v1.46.0–v1.51.0`；在保留个人自用/AI 辅助声明的前提下，为 `README.md` 补齐项目简介、与上游核心差异、本地开发校验命令与文档导航表。
+  3. **清理上游残留与归档 Specs**：删除 `.github/FUNDING.yml` 与 `.github/workflows/claude.yml`；收敛 `.github/ISSUE_TEMPLATE/config.yml` 为个人 Fork 定位；在 `codewiki/README.md` 补齐 `releasing.md` 与 `specs/` 索引，并为 `codewiki/specs/*.md`（10 份）统一补加“已归档（已落地）”状态头。
+- **影响文件**：`codewiki/releasing.md`（新增）、`codewiki/{README,fork-decisions}.md`、`codewiki/specs/*.md`、`AGENTS.md`、`README.md`、`REVIEW.md`、`.github/ISSUE_TEMPLATE/config.yml`、`.github/FUNDING.yml`（删除）、`.github/workflows/claude.yml`（删除）。

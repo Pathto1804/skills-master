@@ -1,5 +1,7 @@
 # Spec: Preset 部署弹窗按入口精确预选与默认 Opt-in 收口
 
+> **状态**：`archived`（已落地于 `v0.1.1`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 模块映射 [codewiki/modules.md](../modules.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md)（参考 `[Fork-011]`）· 工程与远端规范 [AGENTS.md](../../AGENTS.md) · 审查清单 [REVIEW.md](../../REVIEW.md)
 > - **方案与产品拍板（已获用户批准）**：采用**方案 A**——保留 `PresetDeployDialog` 的显式双按钮目标选择模型（`Deploy to Selected` / `Undeploy from Selected`），修复「Agent 覆盖」胶囊入口为仅预选被点击的单个 Agent，并将右上角「部署…」入口的初始勾选由“默认全选全部 Coding Agents”收口为“默认全不勾选（Opt-in）”。该默认行为变更已获产品确认（满足 `REVIEW.md` #5）。

@@ -1,5 +1,7 @@
 # Spec: PR CI 与 Release 流水线提速优化（缓存修复、编译去重与发版缓存穿透）
 
+> **状态**：`archived`（已落地于 `v0.1.3`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 架构总览 [codewiki/architecture.md](../architecture.md) · 模块映射 [codewiki/modules.md](../modules.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md)（重点参考 `[Fork-007]`、`[Fork-009]`、`[Fork-010]`、`[Fork-015]`）· 工程与远端规范 [AGENTS.md](../../AGENTS.md) · 审查清单 [REVIEW.md](../../REVIEW.md)
 > - **方案拍板（完整推荐方案：Phase 1 + Phase 2，两阶段均零外部服务/零新增密钥/零破坏现有流程）**：

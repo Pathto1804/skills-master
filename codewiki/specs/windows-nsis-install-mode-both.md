@@ -1,5 +1,7 @@
 # Spec: Windows NSIS 安装程序支持单用户/全用户切换、提权与中英文向导
 
+> **状态**：`archived`（已落地于 `v0.1.2`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 模块映射 [codewiki/modules.md](../modules.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md)（参考 `[Fork-004]`、`[Fork-007]`、`[Fork-009]`、`[Fork-014]`）· 工程与远端规范 [AGENTS.md](../../AGENTS.md) · 审查清单 [REVIEW.md](../../REVIEW.md)
 > - **方案拍板（已获用户批准）**：保留 Windows 端 `setup.exe`（NSIS）与 `.msi`（WiX）并行构建（`bundle.targets: "all"`），升级 NSIS 配置：

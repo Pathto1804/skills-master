@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Discussions / 讨论
-    url: https://github.com/Pathto1804/skills-master/discussions
-    about: Questions, ideas, or general discussion. / 提问、想法、闲聊请到 Discussions。
   - name: Releases / 发布与下载
     url: https://github.com/Pathto1804/skills-master/releases
-    about: Downloads, release notes, and updates. / 下载安装包、查看发布说明与更新。
+    about: Personal fork downloads and release notes. / 个人自用 Fork 安装包与发布说明（不保证响应 Issue）。
+  - name: Upstream Skills Manager / 上游原仓库
+    url: https://github.com/xingkongliang/skills-manager
+    about: Official upstream repository and support. / 原版官方仓库、文档与问题反馈请前往上游。

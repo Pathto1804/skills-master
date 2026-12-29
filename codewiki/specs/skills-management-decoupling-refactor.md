@@ -1,5 +1,7 @@
 # Spec: Skills 管理逻辑解耦重构（Central Library / Preset / Explicit Deployment）
 
+> **状态**：`archived`（已落地于 `v0.1.0`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 架构决策 [codewiki/fork-decisions.md](../fork-decisions.md) `[Fork-011]` · 工程规范 [AGENTS.md](../../AGENTS.md)
 > - **推进方式**：按 **3 个彼此独立可合入、可独立回滚的短分支阶段** 依次落地：

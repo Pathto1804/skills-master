@@ -1,5 +1,7 @@
 # Spec: Skills Master 重命名、与旧版共存及非破坏性迁移
 
+> **状态**：`archived`（已落地于 `v0.1.0`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行上下文与分支纪律**
 > - **后续仓库更名注记**：本历史 Spec 落地后，个人 Fork 仓库已进一步更名为 `Pathto1804/skills-master`（详见 `[Fork-006]` 与 [github-repo-rename-to-skills-master.md](./github-repo-rename-to-skills-master.md)）。
 > - **目标仓库**：个人 Fork `Pathto1804/skills-manager`（**严禁**向 `upstream` 即 `xingkongliang/skills-manager` 执行 `git push` 或创建 PR）。

@@ -1,5 +1,7 @@
 # Spec: 应用更新检查双源防限流、错误提示解耦与端内更新器系统代理修复
 
+> **状态**：`archived`（已落地于 `v0.1.1`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 模块映射 [codewiki/modules.md](../modules.md) · 数据与同步流 [codewiki/data-and-sync-flows.md](../data-and-sync-flows.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md)（参考 `[Fork-007]`、`[Fork-012]`）· 工程与远端规范 [AGENTS.md](../../AGENTS.md) · 审查清单 [REVIEW.md](../../REVIEW.md)
 > - **方案拍板（已获用户批准）**：采用完整推荐方案，一次性修复三处耦合缺陷：
