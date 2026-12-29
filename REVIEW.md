@@ -37,7 +37,7 @@ metadata, migrates data, or touches release and CI. In practice, any change to:
 | `core/git_fetcher.rs`, `core/git_backup.rs`, `core/auto_backup.rs`, `core/repo_lock.rs`, `core/git_command.rs`, `core/git_credentials.rs` | Cache slots, locks, system git transport, credentials, clone and reclone (#429, #515, #519) |
 | `core/central_repo.rs`, `core/migrations.rs`, `core/legacy_migration.rs`, `core/content_hash.rs` | Library location, shared upstream schema (`LATEST_VERSION`), legacy DB migration guards, and stored content hash |
 | `core/tool_adapters.rs`, when it **changes** an existing adapter's paths | Retargeting removes the old deployments; several adapters can share one directory |
-| `.github/workflows/**`, `scripts/prepare-release.mjs`, `scripts/check-version.mjs`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `CHANGELOG*.md`, dependency manifests | Fork SemVer (`0.1.0+`, strict `MAJOR.MINOR.PATCH` within MSI `255.255.65535`, no pre-release suffixes), 5-file + bilingual CHANGELOG sync (`npm run release:check`), `productName: "skills-master"` asset names, updater signing, and shared upstream constants (`LATEST_VERSION`, `SCHEMA_VERSION`, `MERGE_PROTOCOL_VERSION`) |
+| `.github/workflows/**`, `scripts/prepare-release.mjs`, `scripts/check-version.mjs`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json`, `CHANGELOG*.md`, dependency manifests | Release & version gates (`codewiki/releasing.md`): Fork SemVer (`0.1.0+`, MSI-safe), 5-file + bilingual CHANGELOG sync (`npm run release:check`), `productName: "skills-master"` asset names, updater signing, and shared upstream constants (`LATEST_VERSION`, `SCHEMA_VERSION`, `MERGE_PROTOCOL_VERSION`) |
 
 A Deep review runs the tests of the affected subsystem and gets Windows CI
 results for platform code. A behaviour fix that can be tested comes with a
@@ -95,8 +95,8 @@ Each of these has already happened in this repository.
 10. **Unrelated or invalid version changes in the diff.** rustfmt churn, lockfile version drift,
     committed screenshots or files under ignored paths, an `[Unreleased]`
     CHANGELOG section (entries are written at release time, in both
-    languages), pre-release version suffixes (`-beta`/`-rc`), independently
-    incremented `LATEST_VERSION` / `SCHEMA_VERSION` / `MERGE_PROTOCOL_VERSION`,
+    languages), unapproved pre-release suffix changes (see `codewiki/releasing.md`),
+    independently incremented `LATEST_VERSION` / `SCHEMA_VERSION` / `MERGE_PROTOCOL_VERSION`,
     upstream `v1.*` tag pollution, or unapproved workflow edits.
 
 ## Before approving

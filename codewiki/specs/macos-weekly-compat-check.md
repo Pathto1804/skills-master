@@ -1,5 +1,7 @@
 # Spec: macOS 每周定时兼容性巡检（防腐化保活，不恢复 macOS 发版）
 
+> **状态**：`archived`（已落地于 `v0.1.3`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：领域术语表 [CONTEXT.md](../../CONTEXT.md) · 架构总览 [codewiki/architecture.md](../architecture.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md)（重点参考 `[Fork-007]`、`[Fork-010]`、`[Fork-016]`）· 工程与远端规范 [AGENTS.md](../../AGENTS.md) · 审查清单 [REVIEW.md](../../REVIEW.md)
 > - **方案拍板（方案 1：仅在测试工作流增加每周定时 `macos-tests` 巡检，维持不发 macOS 安装包）**：

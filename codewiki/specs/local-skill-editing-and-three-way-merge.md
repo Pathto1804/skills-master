@@ -1,6 +1,6 @@
 # Spec: 技能本地编辑微调与上游三方合并同步
 
-> **状态**：`approved`（设计已全部收口，待创建 `feat/local-skill-editing-and-baselines` 短分支开始 Phase 1 实施）
+> **状态**：`archived`（已落地于 `v0.1.3`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
 >
 > **关联文档**：领域词汇 `CONTEXT.md` · 架构总览 `codewiki/architecture.md` · 模块映射 `codewiki/modules.md` · 数据与同步流 `codewiki/data-and-sync-flows.md` · 决策日志 `codewiki/fork-decisions.md`（落地时追加 `[Fork-016]`） · 工程与远端规范 `AGENTS.md`
 >

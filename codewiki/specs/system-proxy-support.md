@@ -1,5 +1,7 @@
 # Spec: 网络代理三态模式与「沿用系统代理」支持
 
+> **状态**：`archived`（已落地于 `v0.1.1`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行交接上下文（供新对话直接承接实现）**
 > - **关联文档**：架构总览 [codewiki/architecture.md](../architecture.md) · 模块映射 [codewiki/modules.md](../modules.md) · 数据与同步流 [codewiki/data-and-sync-flows.md](../data-and-sync-flows.md) · 决策日志 [codewiki/fork-decisions.md](../fork-decisions.md) · 工程与远端规范 [AGENTS.md](../../AGENTS.md)
 > - **开发分支与合入路径（`AGENTS.md §8.2`）**：从最新 `main` 切出短分支 `feat/system-proxy` 单阶段完整落地；因涉及 `src-tauri/**`，本地全量验证通过后推送至 `origin` 并在 `Pathto1804/skills-master` 创建 PR（显式 `--repo Pathto1804/skills-master`），待 Linux + Windows Rust CI 与 Frontend CI 全绿后再合并。**严禁向 `upstream`（`xingkongliang/skills-manager`）推送或提 PR。**

@@ -1,5 +1,7 @@
 # Spec: GitHub 远端仓库更名为 Pathto1804/skills-master
 
+> **状态**：`archived`（已落地于 `v0.1.0`；本文件仅作历史设计留档，当前实现以 `codewiki/` 核心文档与源码为准）
+
 > **执行上下文与交付纪律（供新对话直接交接执行）**
 > - **目标变更**：将个人 Fork GitHub 仓库从 `Pathto1804/skills-manager` 重命名为 `Pathto1804/skills-master`，同步切换本地 `origin` 与 `gh` 默认仓库，并通过短分支 PR 更新仓库内所有代码、配置与文档指向。
 > - **远端安全红线（`AGENTS.md §8.1`）**：**严禁**向 `upstream`（`xingkongliang/skills-manager`）执行任何 `git push` 或创建 PR；必须始终保留 `remote.upstream.pushurl = no_push`。
